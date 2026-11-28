@@ -3,7 +3,7 @@ SLiCE {
 	var <server, serverOptions, tempoClock;
 	var synthGroup, masterBus, reverbBus, masterSynth, buffers;
 	var waveshaperBuffers;
-	var currentlyLoadedSynthDefs, midiInstruments, usedNames;
+	var currentlyLoadedSynthDefs, <midiInstruments, usedNames, reservedSynthControls;
 	classvar <instance;
 
 	*new {|pathToSounds|
@@ -22,6 +22,9 @@ SLiCE {
 		midiInstruments = Dictionary[];
 		currentlyLoadedSynthDefs = List[];
 		usedNames = List[];
+		reservedSynthControls = [ // \freq is reserved because it doesn't work with midi synths. Use \note or \degree instead!
+			\hwInBus, \out, \reverbOut, \buf, \freq, \gate, \loop, \filter, \beatDur, \eventDur, \done;
+		];
 
 		server.waitForBoot{
 			synthGroup = Group(server);
@@ -55,6 +58,8 @@ SLiCE {
 				currentlyLoadedSynthDefs.add(key);
 			};
 
+			SlcMod.buildSynthDefs;
+
 			server.sync;
 
 			SynthDef(\master, {|in, revIn|
@@ -77,18 +82,6 @@ SLiCE {
 				satVal = (\saturation.kr(1.0).lag(0.1)).clip(1.0, 99.0);
 				sig = (sig * satVal).tanh / (satVal ** 0.6); // formula by James Harkins (satVal can't be 0!)
 				Out.ar(0, Limiter.ar(sig));
-			}).add;
-
-			// OSC SlcMod Reader SynthDef.
-			SynthDef(\slcModReader, {|bus = 0, replyID = 0, rate = 30|
-				var sig = In.ar(bus, 1); // expects incoming bipolar modulators ranging between -1 - 1.
-
-				SendReply.ar(
-					Impulse.ar(rate),
-					'/slcMod',
-					sig,
-					replyID
-				);
 			}).add;
 
 			server.sync;
@@ -126,6 +119,8 @@ SLiCE {
 						snd = buffers[~sound] ? SynthDescLib.global[~sound] ? midiInstruments[~sound];
 						switch(snd.class,
 							Buffer, {
+								var usedSynthControls;
+
 								// set the \buf key
 								currentEnvironment[\buf] = buffers[~sound].bufnum;
 
@@ -136,10 +131,29 @@ SLiCE {
 								case { buffers[~sound].numChannels == 2 } {
 									currentEnvironment[\instrument] = \samplePlayerStereo
 								};
+
+								// pipe modulators into all relevant parameters
+								usedSynthControls = SynthDescLib.global[currentEnvironment[\instrument]].controlDict;
+								usedSynthControls.keysValuesDo{|k, v|
+									if(reservedSynthControls.includes(k).not) {
+										currentEnvironment[k] = SlcMod.synthMod(currentEnvironment, k, v.defaultValue);
+									}
+								};
 							},
 
 							SynthDesc, {
+								var usedSynthControls;
+
+								// set the \instrument directly
 								currentEnvironment[\instrument] = ~sound;
+
+								// pipe modulators into all relevant parameters
+								usedSynthControls = SynthDescLib.global[currentEnvironment[\instrument]].controlDict;
+								usedSynthControls.keysValuesDo{|k, v|
+									if(reservedSynthControls.includes(k).not) {
+										currentEnvironment[k] = SlcMod.synthMod(currentEnvironment, k, v.defaultValue);
+									}
+								};
 							},
 
 							Event, {
@@ -149,67 +163,33 @@ SLiCE {
 
 								if(midiInstruments[~sound][\controllers].isKindOf(Event)) {
 									midiInstruments[~sound][\controllers].keysValuesDo{|k, v|
-										if(currentEnvironment[k].notNil) {
-											if(currentEnvironment[k].class == SlcMod) {
-												// these need to be declared here due to the OSCdef's other environment(?)
-												var slcMod = currentEnvironment[k];
-												var id = slcMod.replyID;
-												var oscKey = slcMod.oscKey;
-												var instr = midiInstruments[~sound][\midiOut];
-												var chan = currentEnvironment[\chan];
-
-												// add this controller to the SlcMod's consumers Dictionary
-												slcMod.consumers.add(k);
-
-												OSCdef(oscKey, {|msg|
-													if(msg[2] == id) {
-														//value = msg[3];
-															instr.control(
-															chan,
-															v,
-															msg[3] //.asInteger,
-														);
-													};
-												}, '/slcMod');
-											} {
-												SlcMod.all.keysValuesDo{|slcModKey, slcMod|
-													if(slcMod.notNil and: {slcMod.consumers.includes(k)}) {
-														slcMod.free;
-													};
-												}; // if there was a slcMod here previously; free it!
-
-												midiInstruments[~sound][\midiOut].control(
-													currentEnvironment[\chan],
-													v,
-													currentEnvironment[k].postln
-												);
-											};
-										};
+										SlcMod.midiMod(currentEnvironment, k, v);
 									};
 								};
 
+								// pipe modulators into all relevant parameters for the already running input synth
 								server.bind{midiInstruments[~sound][\hwInputSynth].set(
 									\beatDur, currentEnvironment[\beatDur],
 									\eventDur, currentEnvironment[\eventDur],
-									\pan, SlcMod.audioMod(currentEnvironment, \pan, 0),
-									\lpf, SlcMod.audioMod(currentEnvironment, \lpf, 16000),
-									\lpr, SlcMod.audioMod(currentEnvironment, \lpr, 0.1),
-									\hpf, SlcMod.audioMod(currentEnvironment, \lpf, 20),
-									\hpr, SlcMod.audioMod(currentEnvironment, \hpr, 0.1),
-									\saturation, SlcMod.audioMod(currentEnvironment, \saturation, 1.0),
-									\reverb, SlcMod.audioMod(currentEnvironment, \reverb, 0.0),
-									\delTime, SlcMod.audioMod(currentEnvironment, \delTime, 0.5),
-									\delFbTime, SlcMod.audioMod(currentEnvironment, \delFbTime, 3),
-									\delay, SlcMod.audioMod(currentEnvironment, \delay, 0.0),
-									\vibrato, SlcMod.audioMod(currentEnvironment, \vibrato, 0.0),
-									\vibratoRate, SlcMod.audioMod(currentEnvironment, \vibratoRate, 6.0),
-									\tremolo, SlcMod.audioMod(currentEnvironment, \tremolo, 0.0),
-									\tremoloRate, SlcMod.audioMod(currentEnvironment, \tremoloRate, 4.0),
-									\shaper, SlcMod.audioMod(currentEnvironment, \shaper, 0.0),
+									\pan, SlcMod.synthMod(currentEnvironment, \pan, 0),
+									\lpf, SlcMod.synthMod(currentEnvironment, \lpf, 16000),
+									\lpr, SlcMod.synthMod(currentEnvironment, \lpr, 0.1),
+									\hpf, SlcMod.synthMod(currentEnvironment, \hpf, 20),
+									\hpr, SlcMod.synthMod(currentEnvironment, \hpr, 0.1),
+									\saturation, SlcMod.synthMod(currentEnvironment, \saturation, 1.0),
+									\reverb, SlcMod.synthMod(currentEnvironment, \reverb, 0.0),
+									\delTime, SlcMod.synthMod(currentEnvironment, \delTime, 0.5),
+									\delFbTime, SlcMod.synthMod(currentEnvironment, \delFbTime, 3),
+									\delay, SlcMod.synthMod(currentEnvironment, \delay, 0.0),
+									\vibrato, SlcMod.synthMod(currentEnvironment, \vibrato, 0.0),
+									\vibratoRate, SlcMod.synthMod(currentEnvironment, \vibratoRate, 6.0),
+									\tremolo, SlcMod.synthMod(currentEnvironment, \tremolo, 0.0),
+									\tremoloRate, SlcMod.synthMod(currentEnvironment, \tremoloRate, 4.0),
+									\shaper, SlcMod.synthMod(currentEnvironment, \shaper, 0.0),
 									\shaperBufA, currentEnvironment[\shaperBufA],
 									\shaperBufB, currentEnvironment[\shaperBufB],
-									\shaperMorph, SlcMod.audioMod(currentEnvironment, \shaperMorph, 0.0),
-									\shaperWarp, SlcMod.audioMod(currentEnvironment, \shaperWarp, 1.0)
+									\shaperMorph, SlcMod.synthMod(currentEnvironment, \shaperMorph, 0.0),
+									\shaperWarp, SlcMod.synthMod(currentEnvironment, \shaperWarp, 1.0)
 								)};
 							},
 
@@ -219,9 +199,6 @@ SLiCE {
 							}
 						);
 					} { currentEnvironment[\type] = \rest };
-
-					//currentEnvironment.postln;
-					//currentEnvironment[\dur] = Psubdivide(~div ? 1, ~dur ? 0.25);
 				}
 			));
 		};
@@ -237,14 +214,6 @@ SLiCE {
 		maxSynthDefs = 8192;
 		numAudioBusChannels = 8192;
 		numControlBusChannels = 131072;
-
-		// ha värdena i en Dictionary istället
-
-/*[\memSize, \numBuffers, \numWireBufs, \maxSynthDefs, \numAudioBusChannels, \numControlBusChannels].do{|m|
-			if(o.perform(m) < m.asString.interpret) {
-				o.perform((m++"_").asSymbol, m.asString.interpret);
-			};
-		};*/
 
 		if(o.memSize < memSize) {o.memSize = memSize};
 		if(o.numBuffers < numBuffers) {o.numBuffers = numBuffers};
