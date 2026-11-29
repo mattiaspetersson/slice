@@ -4,6 +4,7 @@ SLiCE {
 	var synthGroup, masterBus, reverbBus, masterSynth, buffers;
 	var waveshaperBuffers;
 	var currentlyLoadedSynthDefs, <midiInstruments, usedNames, reservedSynthControls;
+	var busyUntil;
 	classvar <instance;
 
 	*new {|pathToSounds|
@@ -20,6 +21,7 @@ SLiCE {
 		tempoClock = TempoClock.default;
 		buffers = Dictionary[];
 		midiInstruments = Dictionary[];
+		busyUntil = Array.fill(16, 0);  // keeps track of free midi voices
 		currentlyLoadedSynthDefs = List[];
 		usedNames = List[];
 		reservedSynthControls = [ // \freq is reserved because it doesn't work with midi synths. Use \note or \degree instead!
@@ -90,10 +92,64 @@ SLiCE {
 
 			server.sync;
 
+			// a MIDI event type that can play mictrotonally using pitch bend
+			Event.addEventType(\bendMidi, {
+				var freqs, amps, sustains, numVoices, channels, range, tail;
+				SlcMod.sync(currentEnvironment);
+
+				if(currentEnvironment.isRest.not) {
+					freqs = ~detunedFreq.value.asArray; // includes scale, tuning, root etc.
+					amps = ~amp.value.asArray;
+					sustains = ~sustain.value.asArray;
+					numVoices = ~numVoices ? 8; // the number of channels should correspond to the number of voices
+					channels = Array.series(numVoices);
+					range = ~bendRange ? 1; // semitones; MUST match the synth
+					tail = ~tail ? 0.5; // release time in seconds
+
+					currentEnvironment[\channels] = channels;
+					currentEnvironment[\bendRange] = range;
+
+					freqs.do { |freq, i|
+						var common;
+						var exact = freq.cpsmidi;
+						var note = exact.round.asInteger;
+						var bend = ((exact - note) / range * 8192 + 8192).round.asInteger.clip(0, 16383);
+						var sus = sustains.wrapAt(i);
+						// pick the channel that has been free longest (or will be free first)
+						var chan = channels.minItem { |c| busyUntil[c] };
+
+						common = (
+							type: \midi, midiout: midiInstruments[~sound][\midiOut], chan: chan,
+							lag: ~lag + (i * ~strum), timingOffset: ~timingOffset
+						);
+
+						busyUntil[chan] = thisThread.seconds
+						+ (sus / thisThread.clock.tempo) + tail;
+
+						common.copy.putAll((midicmd: \bend, val: bend)).play;
+
+						common.copy.putAll((
+							midicmd: \noteOn,
+							// the small offset prevents e.g. 59.99999 truncating to 59
+							freq: (note + 0.0001).midicps,
+							amp: amps.wrapAt(i),
+							sustain: sus
+						)).play;
+					};
+
+					if(midiInstruments[~sound][\controllers].isKindOf(Event)) {
+						midiInstruments[~sound][\controllers].keysValuesDo{|k, v|
+							SlcMod.midiMod(currentEnvironment, k, v);
+						};
+					};
+				};
+			});
+
 			Event.addParentType(\note, (
 				finish: {
+					SlcMod.sync(currentEnvironment);
 					currentEnvironment[\prob] = ~prob ? 1.0;
-					currentEnvironment[\div] = ~div ? 1;
+					currentEnvironment[\div] = ~div ? 1; // not implemented yet
 					currentEnvironment[\group] = synthGroup;
 					currentEnvironment[\out] = masterBus;
 					currentEnvironment[\reverbOut] = reverbBus;
@@ -115,7 +171,7 @@ SLiCE {
 					if([\note, \rest].wchoose(
 						[currentEnvironment[\prob], 1 - currentEnvironment[\prob]]) == \note
 					) {
-						var snd, midiOut;
+						var snd;
 						snd = buffers[~sound] ? SynthDescLib.global[~sound] ? midiInstruments[~sound];
 						switch(snd.class,
 							Buffer, {
@@ -157,15 +213,16 @@ SLiCE {
 							},
 
 							Event, {
-								currentEnvironment[\type] = \midi;
-								currentEnvironment[\midiout] = midiInstruments[~sound][\midiOut];
-								currentEnvironment[\chan] = ~chan ? 0;
+								//currentEnvironment[\midiout] = midiInstruments[~sound][\midiOut];
+								currentEnvironment[\type] = \bendMidi;
+								//currentEnvironment[\midiout] = midiInstruments[~sound][\midiOut];
+								//currentEnvironment[\chan] = ~chan ? 0;
 
-								if(midiInstruments[~sound][\controllers].isKindOf(Event)) {
+								/*if(midiInstruments[~sound][\controllers].isKindOf(Event)) {
 									midiInstruments[~sound][\controllers].keysValuesDo{|k, v|
 										SlcMod.midiMod(currentEnvironment, k, v);
 									};
-								};
+								};*/
 
 								// pipe modulators into all relevant parameters for the already running input synth
 								server.bind{midiInstruments[~sound][\hwInputSynth].set(
