@@ -1,8 +1,8 @@
 SLiCE {
 	var pathToSounds;
 	var <server, serverOptions, tempoClock;
-	var synthGroup, masterBus, reverbBus, masterSynth, buffers;
-	var waveshaperBuffers;
+	var synthGroup, fxGroup, masterBus, reverbBus, masterSynth, buffers;
+	var waveshaperBuffers, <fx;
 	var currentlyLoadedSynthDefs, <midiInstruments, usedNames, reservedSynthControls;
 	var busyUntil;
 	classvar <instance;
@@ -20,16 +20,18 @@ SLiCE {
 		this.setServerOptions(serverOptions);
 		tempoClock = TempoClock.default;
 		buffers = Dictionary[];
+		fx = Dictionary[];
 		midiInstruments = Dictionary[];
 		busyUntil = Array.fill(16, 0);  // keeps track of free midi voices
 		currentlyLoadedSynthDefs = List[];
 		usedNames = List[];
 		reservedSynthControls = [ // \freq is reserved because it doesn't work with midi synths. Use \note or \degree instead!
-			\hwInBus, \out, \reverbOut, \buf, \freq, \gate, \loop, \filter, \beatDur, \eventDur, \done;
+			\in, \hwInBus, \out, \reverbOut, \buf, \freq, \gate, \loop, \filter, \beatDur, \eventDur, \done;
 		];
 
 		server.waitForBoot{
 			synthGroup = Group(server);
+			fxGroup = Group.after(synthGroup);
 			masterBus = Bus.audio(server, 2);
 			reverbBus = Bus.audio(server, 2);
 
@@ -88,7 +90,7 @@ SLiCE {
 
 			server.sync;
 
-			masterSynth = Synth.after(synthGroup, \master, [\in, masterBus, \revIn, reverbBus]);
+			masterSynth = Synth.after(fxGroup, \master, [\in, masterBus, \revIn, reverbBus]);
 
 			server.sync;
 
@@ -255,6 +257,20 @@ SLiCE {
 								currentEnvironment[\type] = \rest
 							}
 						);
+
+						// check for matching fx parameters and set them
+						fx.keysValuesDo{|k, synth|
+							var usedFxControls = SynthDescLib.global[synth.defName].controlDict;
+
+							usedFxControls.keysValuesDo{|par, val|
+								if(reservedSynthControls.includes(par).not) {
+									[par, val].postln;
+									currentEnvironment[par] = SlcMod.synthMod(currentEnvironment, par, val.defaultValue);
+									server.bind{synth.set(par, currentEnvironment[par])};
+								};
+							};
+						};
+
 					} { currentEnvironment[\type] = \rest };
 				}
 			));
@@ -389,6 +405,19 @@ and the input channel index the synth is connected to.".postln;
 
 	removeSound {|name|
 
+	}
+
+	addFx {|name, func|
+		{
+			SLiCE.buildFx(name, func);
+			server.sync;
+			currentlyLoadedSynthDefs.add(name); // not very safe! Should only happen if the above succeeded.
+			fx[name] = Synth(name, [\in, masterBus, \out, masterBus], fxGroup);
+		}.fork;
+	}
+
+	removeFx {|name|
+		fx[name].free;
 	}
 
 	listSounds {
@@ -541,7 +570,7 @@ and the input channel index the synth is connected to.".postln;
 	}
 
 	*buildSynthDefs {|name, func, format = \mono|
-		// the SynthDef to wrap other functions in
+		// the SynthDef to wrap other generating functions in
 		SynthDef(name, {
 			arg out, reverbOut, buf, freq, gate = 1, pan, amp, atk = 0, rel = 0.9, loop = 0,
 			filter = 1, lpf = 16000, lpr = 0.1, hpf = 20, hpr = 0.1, saturation = 1.0,
@@ -631,6 +660,19 @@ and the input channel index the synth is connected to.".postln;
 
 			Out.ar(out, sig);
 			Out.ar(reverbOut, sig * reverb.clip(0.0, 1.0));
+		}).add;
+	}
+
+	*buildFx {|name, func|
+		SynthDef(name, {|in, out|
+
+			var input, sig;
+
+			input = LeakDC.ar(In.ar(in, 2)) * name.kr(0).clip(0.0, 1.0);
+
+			sig = SynthDef.wrap(func, [\ar], [input]);
+
+			Out.ar(out, sig);
 		}).add;
 	}
 }
