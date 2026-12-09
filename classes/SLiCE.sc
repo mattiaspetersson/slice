@@ -2,7 +2,7 @@ SLiCE {
 	var pathToSounds;
 	var <server, serverOptions, tempoClock;
 	var synthGroup, fxGroup, masterBus, reverbBus, masterSynth, buffers;
-	var waveshaperBuffers, <fx;
+	var waveshaperBuffers, fx, fxBus;
 	var currentlyLoadedSynthDefs, <midiInstruments, usedNames, reservedSynthControls;
 	var busyUntil;
 	classvar <instance;
@@ -26,12 +26,13 @@ SLiCE {
 		currentlyLoadedSynthDefs = List[];
 		usedNames = List[];
 		reservedSynthControls = [ // \freq is reserved because it doesn't work with midi synths. Use \note or \degree instead!
-			\in, \hwInBus, \out, \reverbOut, \buf, \freq, \gate, \loop, \filter, \beatDur, \eventDur, \done;
+			\in, \hwInBus, \out, \fxOut, \reverbOut, \buf, \freq, \gate, \loop, \filter, \beatDur, \eventDur, \done;
 		];
 
 		server.waitForBoot{
 			synthGroup = Group(server);
 			fxGroup = Group.after(synthGroup);
+			fxBus = Bus.audio(server, 2);
 			masterBus = Bus.audio(server, 2);
 			reverbBus = Bus.audio(server, 2);
 
@@ -154,6 +155,7 @@ SLiCE {
 					currentEnvironment[\div] = ~div ? 1; // not implemented yet
 					currentEnvironment[\group] = synthGroup;
 					currentEnvironment[\out] = masterBus;
+					currentEnvironment[\fxOut] = fxBus;
 					currentEnvironment[\reverbOut] = reverbBus;
 					currentEnvironment[\beatDur] = { tempoClock.beatDur };
 					currentEnvironment[\eventDur] = ~dur ? 1.0;
@@ -260,13 +262,14 @@ SLiCE {
 
 						// check for matching fx parameters and set them
 						fx.keysValuesDo{|k, synth|
-							var usedFxControls = SynthDescLib.global[synth.defName].controlDict;
-
-							usedFxControls.keysValuesDo{|par, val|
-								if(reservedSynthControls.includes(par).not) {
-									[par, val].postln;
-									currentEnvironment[par] = SlcMod.synthMod(currentEnvironment, par, val.defaultValue);
-									server.bind{synth.set(par, currentEnvironment[par])};
+							var def = SynthDescLib.global[synth.defName], usedFxControls;
+							if(def.notNil) {
+								usedFxControls = def.controlDict;
+								usedFxControls.keysValuesDo{|par, val|
+									if(reservedSynthControls.includes(par).not) {
+										currentEnvironment[par] = SlcMod.synthMod(currentEnvironment, par, val.defaultValue);
+										server.bind{synth.set(par, currentEnvironment[par])};
+									};
 								};
 							};
 						};
@@ -412,12 +415,14 @@ and the input channel index the synth is connected to.".postln;
 			SLiCE.buildFx(name, func);
 			server.sync;
 			currentlyLoadedSynthDefs.add(name); // not very safe! Should only happen if the above succeeded.
-			fx[name] = Synth(name, [\in, masterBus, \out, masterBus], fxGroup);
+			fx[name] = Synth(name, [\in, fxBus, \out, masterBus], fxGroup);
 		}.fork;
 	}
 
 	removeFx {|name|
 		fx[name].free;
+		currentlyLoadedSynthDefs.remove(name);
+		SynthDef.removeAt(name);
 	}
 
 	listSounds {
@@ -572,7 +577,7 @@ and the input channel index the synth is connected to.".postln;
 	*buildSynthDefs {|name, func, format = \mono|
 		// the SynthDef to wrap other generating functions in
 		SynthDef(name, {
-			arg out, reverbOut, buf, freq, gate = 1, pan, amp, atk = 0, rel = 0.9, loop = 0,
+			arg out, fxOut, reverbOut, buf, freq, gate = 1, pan, amp, atk = 0, rel = 0.9, loop = 0,
 			filter = 1, lpf = 16000, lpr = 0.1, hpf = 20, hpr = 0.1, saturation = 1.0,
 			reverb = 0.0, delTime = 0.5, delFbTime = 3, delay = 0,
 			vibrato = 0, vibratoRate = 6, tremolo = 0, tremoloRate = 4, beatDur = 1, eventDur = 1,
@@ -659,6 +664,7 @@ and the input channel index the synth is connected to.".postln;
 			sig = sig * amp.clip(0.0, 1.0) * env;
 
 			Out.ar(out, sig);
+			Out.ar(fxOut, sig);
 			Out.ar(reverbOut, sig * reverb.clip(0.0, 1.0));
 		}).add;
 	}
