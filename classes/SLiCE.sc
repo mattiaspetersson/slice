@@ -152,7 +152,7 @@ SLiCE {
 				finish: {
 					SlcMod.sync(currentEnvironment);
 					currentEnvironment[\prob] = ~prob ? 1.0;
-					currentEnvironment[\div] = ~div ? 1; // not implemented yet
+					//currentEnvironment[\div] = ~div ? 1; // not implemented yet
 					currentEnvironment[\group] = synthGroup;
 					currentEnvironment[\out] = masterBus;
 					currentEnvironment[\fxOut] = fxBus;
@@ -274,6 +274,9 @@ SLiCE {
 							};
 						};
 
+						// sub-divides the duration of the event according to the \div key
+						// can also apply an envelope to the divisions
+						SLiCE.prSubDivide(currentEnvironment);
 					} { currentEnvironment[\type] = \rest };
 				}
 			));
@@ -572,6 +575,41 @@ and the input channel index the synth is connected to.".postln;
 				}, \mono
 			]
 		);
+	}
+
+	*prSubDivide {|envir|
+		var div = envir[\div] ? 1;
+		var env = envir[\divEnv].value;
+		var step, offset, proto, amp, level;
+
+		if(env.isNumber) { env = [1, env] };
+		if(env.isArray) {
+			env = Env(env, 1 ! (env.size - 1), envir[\divCurve] ? \lin);
+		};
+
+		if(div > 1) {
+			envir[\delta] = envir.delta;  // keep the original time to the next event
+			step = envir[\dur] * envir[\stretch] / div;
+			offset = envir[\timingOffset] ? 0;
+			envir[\dur] = envir[\dur] / div;
+
+			proto = envir.copy;
+			proto[\finish] = {}; // copies must not run the whole finish setup again
+
+			if(env.notNil) {
+				amp = envir.use{ ~amp.value };  // also handles amp derived from \db
+				// stretch the envelope from first (0) to last (1) repetition
+				level = {|i| amp * env.at(i / (div - 1) * env.duration)};
+				envir[\amp] = level.(0); // the first note is the original event
+			};
+
+			(div - 1).do { |i|
+				var ev = proto.copy;
+				ev[\timingOffset] = offset + (step * (i + 1));
+				if(env.notNil) {ev[\amp] = level.(i + 1)};
+				ev.play;
+			};
+		};
 	}
 
 	*buildSynthDefs {|name, func, format = \mono|
