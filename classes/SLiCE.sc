@@ -248,8 +248,23 @@ SLiCE {
 							},
 
 							CVSynth, {
+								var usedSynthControls;
 								currentEnvironment[\type] = \cv;
 								currentEnvironment[\cvsynth] = cvInstruments[~sound][\cvSynth];
+
+								// pipe modulators into all relevant parameters
+								usedSynthControls = SynthDescLib.global[currentEnvironment[\cvsynth].defName].controlDict;
+								usedSynthControls.keysValuesDo{|k, v|
+									if(reservedSynthControls.includes(k).not) {
+										currentEnvironment[k] = SlcMod.synthMod(currentEnvironment, k, v.defaultValue);
+									}
+								};
+
+								/*cvInstruments[~sound][\controllers].keysValuesDo{|k, v|
+									server.bind{cvInstruments[~sound][\cvSynth].synth.set(
+										k, SlcMod.synthMod(currentEnvironment, k, 0);
+									)};
+								};*/
 
 								// pipe modulators into all relevant parameters for the already running input synth
 								server.bind{cvInstruments[~sound][\hwInputSynth].set(
