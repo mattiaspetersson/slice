@@ -260,12 +260,6 @@ SLiCE {
 									}
 								};
 
-								/*cvInstruments[~sound][\controllers].keysValuesDo{|k, v|
-									server.bind{cvInstruments[~sound][\cvSynth].synth.set(
-										k, SlcMod.synthMod(currentEnvironment, k, 0);
-									)};
-								};*/
-
 								// pipe modulators into all relevant parameters for the already running input synth
 								server.bind{cvInstruments[~sound][\hwInputSynth].set(
 									\beatDur, currentEnvironment[\beatDur],
