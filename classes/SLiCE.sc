@@ -153,7 +153,6 @@ SLiCE {
 				finish: {
 					SlcMod.sync(currentEnvironment);
 					currentEnvironment[\prob] = ~prob ? 1.0;
-					//currentEnvironment[\div] = ~div ? 1; // not implemented yet
 					currentEnvironment[\group] = synthGroup;
 					currentEnvironment[\out] = masterBus;
 					currentEnvironment[\fxOut] = fxBus;
@@ -266,9 +265,12 @@ SLiCE {
 							};
 						};
 
+						if(~type == \midi or: {~type == \bendMidi}) {
+							~amp = (~amp.value * (~midiAmpScale ? 2.0)).clip(0, 1);
+						};
 						// sub-divides the duration of the event according to the \div key
 						// can also apply an envelope to the divisions
-						SLiCE.prSubDivide(currentEnvironment);
+						SLiCE.prSubDivide(currentEnvironment); // doesn't work on MIDI instruments!
 					} { currentEnvironment[\type] = \rest };
 				}
 			));
@@ -435,6 +437,7 @@ SLiCE {
 					if(format == \mono) {
 						midiInstruments[name][\hwInputSynth] = Synth(\hwInputMono, [
 							\hwInBus, midiInstruments[name][\hwInput],
+							\fxOut, fxBus,
 							\out, masterBus,
 							\reverbOut, reverbBus,
 							\amp, 1.0,
@@ -443,6 +446,7 @@ SLiCE {
 					} {
 						midiInstruments[name][\hwInputSynth] = Synth(\hwInputStereo, [
 							\hwInBus, midiInstruments[name][\hwInput],
+							\fxOut, fxBus,
 							\out, masterBus,
 							\reverbOut, reverbBus,
 							\amp, 1.0,
@@ -644,7 +648,8 @@ and the input channel index the synth is connected to.".postln;
 	*prSubDivide {|envir|
 		var div = envir[\div] ? 1;
 		var env = envir[\divEnv].value;
-		var step, offset, proto, amp, level;
+		var step, proto, amp, level;
+		var clock = thisThread.clock;
 
 		if(env.isNumber) { env = [1, env] };
 		if(env.isArray) {
@@ -652,26 +657,23 @@ and the input channel index the synth is connected to.".postln;
 		};
 
 		if(div > 1) {
-			envir[\delta] = envir.delta;  // keep the original time to the next event
+			envir[\delta] = envir.delta;
 			step = envir[\dur] * envir[\stretch] / div;
-			offset = envir[\timingOffset] ? 0;
 			envir[\dur] = envir[\dur] / div;
 
 			proto = envir.copy;
-			proto[\finish] = {}; // copies must not run the whole finish setup again
+			proto[\finish] = {};
 
 			if(env.notNil) {
-				amp = envir.use{ ~amp.value };  // also handles amp derived from \db
-				// stretch the envelope from first (0) to last (1) repetition
+				amp = envir.use{ ~amp.value };
 				level = {|i| amp * env.at(i / (div - 1) * env.duration)};
-				envir[\amp] = level.(0); // the first note is the original event
+				envir[\amp] = level.(0);
 			};
 
 			(div - 1).do { |i|
 				var ev = proto.copy;
-				ev[\timingOffset] = offset + (step * (i + 1));
-				if(env.notNil) {ev[\amp] = level.(i + 1)};
-				ev.play;
+				if(env.notNil) { ev[\amp] = level.(i + 1) };
+				clock.sched(step * (i + 1), { ev.play; nil });
 			};
 		};
 	}
