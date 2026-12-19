@@ -3,7 +3,7 @@ SLiCE {
 	var <server, serverOptions, tempoClock;
 	var synthGroup, fxGroup, masterBus, reverbBus, masterSynth, buffers;
 	var waveshaperBuffers, fx, fxBus;
-	var currentlyLoadedSynthDefs, <midiInstruments, usedNames, reservedSynthControls;
+	var currentlyLoadedSynthDefs, <midiInstruments, <cvInstruments, usedNames, reservedSynthControls;
 	var busyUntil;
 	classvar <instance;
 
@@ -22,12 +22,13 @@ SLiCE {
 		buffers = Dictionary[];
 		fx = Dictionary[];
 		midiInstruments = Dictionary[];
+		cvInstruments = Dictionary[];
 		pathToSounds = pathToSounds;
 		busyUntil = Array.fill(16, 0);  // keeps track of free midi voices
 		currentlyLoadedSynthDefs = List[];
 		usedNames = List[];
 		reservedSynthControls = [ // \freq is reserved because it doesn't work with midi synths. Use \note or \degree instead!
-			\in, \hwInBus, \out, \fxOut, \reverbOut, \buf, \freq, \gate, \loop, \filter, \beatDur, \eventDur, \done;
+			\in, \hwInBus, \out, \fxOut, \reverbOut, \buf, \freq, \pitch, \reply, \minAmp, \gate, \loop, \filter, \beatDur, \eventDur, \done;
 		];
 
 		server.waitForBoot{
@@ -92,7 +93,7 @@ SLiCE {
 
 			server.sync;
 
-			this.loadSetup(pathToSounds);
+			if(pathToSounds.class == String) {this.loadSetup(pathToSounds)};
 
 			server.sync;
 
@@ -176,7 +177,8 @@ SLiCE {
 						[currentEnvironment[\prob], 1 - currentEnvironment[\prob]]) == \note
 					) {
 						var snd;
-						snd = buffers[~sound] ? SynthDescLib.global[~sound] ? midiInstruments[~sound];
+						snd = buffers[~sound] ? SynthDescLib.global[~sound] ? midiInstruments[~sound] ?? {if(cvInstruments[~sound].notNil) {cvInstruments[~sound][\cvSynth]}};
+
 						switch(snd.class,
 							Buffer, {
 								var usedSynthControls;
@@ -221,6 +223,36 @@ SLiCE {
 
 								// pipe modulators into all relevant parameters for the already running input synth
 								server.bind{midiInstruments[~sound][\hwInputSynth].set(
+									\beatDur, currentEnvironment[\beatDur],
+									\eventDur, currentEnvironment[\eventDur],
+									\pan, SlcMod.synthMod(currentEnvironment, \pan, 0),
+									\lpf, SlcMod.synthMod(currentEnvironment, \lpf, 16000),
+									\lpr, SlcMod.synthMod(currentEnvironment, \lpr, 0.1),
+									\hpf, SlcMod.synthMod(currentEnvironment, \hpf, 20),
+									\hpr, SlcMod.synthMod(currentEnvironment, \hpr, 0.1),
+									\saturation, SlcMod.synthMod(currentEnvironment, \saturation, 1.0),
+									\reverb, SlcMod.synthMod(currentEnvironment, \reverb, 0.0),
+									\delTime, SlcMod.synthMod(currentEnvironment, \delTime, 0.5),
+									\delFbTime, SlcMod.synthMod(currentEnvironment, \delFbTime, 3),
+									\delay, SlcMod.synthMod(currentEnvironment, \delay, 0.0),
+									\vibrato, SlcMod.synthMod(currentEnvironment, \vibrato, 0.0),
+									\vibratoRate, SlcMod.synthMod(currentEnvironment, \vibratoRate, 6.0),
+									\tremolo, SlcMod.synthMod(currentEnvironment, \tremolo, 0.0),
+									\tremoloRate, SlcMod.synthMod(currentEnvironment, \tremoloRate, 4.0),
+									\shaper, SlcMod.synthMod(currentEnvironment, \shaper, 0.0),
+									\shaperBufA, currentEnvironment[\shaperBufA],
+									\shaperBufB, currentEnvironment[\shaperBufB],
+									\shaperMorph, SlcMod.synthMod(currentEnvironment, \shaperMorph, 0.0),
+									\shaperWarp, SlcMod.synthMod(currentEnvironment, \shaperWarp, 1.0)
+								)};
+							},
+
+							CVSynth, {
+								currentEnvironment[\type] = \cv;
+								currentEnvironment[\cvsynth] = cvInstruments[~sound][\cvSynth];
+
+								// pipe modulators into all relevant parameters for the already running input synth
+								server.bind{cvInstruments[~sound][\hwInputSynth].set(
 									\beatDur, currentEnvironment[\beatDur],
 									\eventDur, currentEnvironment[\eventDur],
 									\pan, SlcMod.synthMod(currentEnvironment, \pan, 0),
@@ -459,9 +491,58 @@ SLiCE {
 				};
 			},
 
-			/*SlcCvInstr {
+			CVSynth, {
+				//l.addSound(\serge, CVSynth(pitchChan: 56, gateChan: 57), \mono, 26, (cutoff: (chan: 58, volts: [0, 8]), res: (chan: 59, volts: [0, 5]));
+				if(cvInstruments[name].notNil) {
+					if(cvInstruments[name][\hwInputSynth].notNil) {
+						cvInstruments[name][\hwInputSynth].free;
+					};
+					if(cvInstruments[name][\cvSynth].notNil) {
+						cvInstruments[name][\cvSynth].free;
+					};
+				};
 
-			}*/
+				cvInstruments[name] = (
+					cvSynth: sound,
+					hwInput: hwInput,
+					controllers: controllers
+				);
+
+				if(controllers.isKindOf(Event)) {
+					controllers.keysValuesDo{|k, v|
+						cvInstruments[name][\cvSynth].aux.put(k, v);
+					};
+				};
+
+				cvInstruments[name][\cvSynth].server = this.server;
+				cvInstruments[name][\cvSynth].start;
+
+				if(hwInput.isInteger) {
+					if(format == \mono) {
+						cvInstruments[name][\hwInputSynth] = Synth(\hwInputMono, [
+							\hwInBus, cvInstruments[name][\hwInput],
+							\fxOut, fxBus,
+							\out, masterBus,
+							\reverbOut, reverbBus,
+							\amp, 1.0,
+							\done, 0
+						], synthGroup);
+					} {
+						cvInstruments[name][\hwInputSynth] = Synth(\hwInputStereo, [
+							\hwInBus, cvInstruments[name][\hwInput],
+							\fxOut, fxBus,
+							\out, masterBus,
+							\reverbOut, reverbBus,
+							\amp, 1.0,
+							\done, 0
+						], synthGroup);
+					};
+				}{
+					"No hwInput set!".warn;
+					"You can still send CV but the receiving synth is not routed through SLiCE.".warn;
+				};
+
+			},
 
 			{
 				"Sound must be either
@@ -472,7 +553,8 @@ SLiCE {
 SinOscFB.ar(freq, \\fb.kr(0), 0.2);
 };
 • a MIDIEndPoint representing a hardware synth, \stereo or \mono,
-and the input channel index the synth is connected to.".postln;
+and the input channel index the synth is connected to.
+• a CVSynth".postln;
 			};
 		);
 	}
@@ -515,6 +597,11 @@ and the input channel index the synth is connected to.".postln;
 		midiInstruments.keysDo{|name|
 			usedNames.add(name);
 			("\% (midi)").format(name).postln;
+		};
+
+		cvInstruments.keysDo{|name|
+			usedNames.add(name);
+			("\% (cv)").format(name).postln;
 		};
 	}
 
