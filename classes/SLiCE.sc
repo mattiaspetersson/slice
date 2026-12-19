@@ -22,6 +22,7 @@ SLiCE {
 		buffers = Dictionary[];
 		fx = Dictionary[];
 		midiInstruments = Dictionary[];
+		pathToSounds = pathToSounds;
 		busyUntil = Array.fill(16, 0);  // keeps track of free midi voices
 		currentlyLoadedSynthDefs = List[];
 		usedNames = List[];
@@ -35,10 +36,6 @@ SLiCE {
 			fxBus = Bus.audio(server, 2);
 			masterBus = Bus.audio(server, 2);
 			reverbBus = Bus.audio(server, 2);
-
-			if(pathToSounds.isKindOf(String)) {
-				this.addSound(nil, pathToSounds);
-			};
 
 			server.sync;
 
@@ -92,6 +89,10 @@ SLiCE {
 			server.sync;
 
 			masterSynth = Synth.after(fxGroup, \master, [\in, masterBus, \revIn, reverbBus]);
+
+			server.sync;
+
+			this.loadSetup(pathToSounds);
 
 			server.sync;
 
@@ -217,16 +218,7 @@ SLiCE {
 							},
 
 							Event, {
-								//currentEnvironment[\midiout] = midiInstruments[~sound][\midiOut];
 								currentEnvironment[\type] = \bendMidi;
-								//currentEnvironment[\midiout] = midiInstruments[~sound][\midiOut];
-								//currentEnvironment[\chan] = ~chan ? 0;
-
-								/*if(midiInstruments[~sound][\controllers].isKindOf(Event)) {
-									midiInstruments[~sound][\controllers].keysValuesDo{|k, v|
-										SlcMod.midiMod(currentEnvironment, k, v);
-									};
-								};*/
 
 								// pipe modulators into all relevant parameters for the already running input synth
 								server.bind{midiInstruments[~sound][\hwInputSynth].set(
@@ -311,27 +303,94 @@ SLiCE {
 		tempoClock.tempo = bpm/60;
 	}
 
+	// setups assume a path to folder with 4 sub-folders: samples, midi, synths, and fx.
+	// those folders can contain several files and sub-folders, arranged how you like it.
+	loadSetup {|path|
+		var smp, mid, syn, fx;
+
+		smp = (path +/+ "samples").withTrailingSlash;
+		mid = (path +/+ "midi").withTrailingSlash;
+		syn = (path +/+ "synths").withTrailingSlash;
+		fx = (path +/+ "fx").withTrailingSlash;
+
+		PathName(smp).deepFiles.do{|f|
+			var n, p = PathName(f.fullPath);
+			if(p.folderName == "samples") {
+				n = p.fileNameWithoutExtension.asSymbol
+			} {
+				n = (p.folderName +/+ p.fileNameWithoutExtension).asSymbol
+			};
+			this.addSound(n, p.fullPath);
+		};
+
+		PathName(mid).deepFiles.do{|f|
+			var p = PathName(f.fullPath);
+
+			if(p.extension == "scd") {
+				p.fullPath.load;
+			};
+		};
+
+		PathName(syn).deepFiles.do{|f|
+			var p = PathName(f.fullPath);
+
+			if(p.extension == "scd") {
+				p.fullPath.load;
+			};
+		};
+
+		PathName(fx).deepFiles.do{|f|
+			var p = PathName(f.fullPath);
+
+			if(p.extension == "scd") {
+				p.fullPath.load;
+			};
+		};
+
+		"".postln;
+		"SLiCE running! Loaded the following sounds:".postln;
+		this.listSounds;
+	}
+
+	*isAudioFile {|path|
+		var pathName = PathName(path), sf = SoundFile.new, bool;
+		var types = ["wav", "aif", "aiff", "flac"];
+
+		if(
+			pathName.isFile and:
+			{ types.includesEqual(pathName.extension.toLower) } and:
+			{ pathName.fileName.beginsWith(".").not }; // skips macOS "._" files
+		) {
+			if(sf.openRead(pathName.fullPath)) {
+				sf.close;
+				bool = true;
+			};
+		} {
+			bool = false;
+			//("Could not read: " ++ pathName).warn;
+		};
+		^bool;
+	}
+
 	addSound {|name, sound, format = \mono, hwInput, controllers|
-		var sf = SoundFile.new, n, c;
+		var n, c;
+		//var sf = SoundFile.new, sfTypes = ["wav", "aif", "aiff"];
 
 		sound.class.switch(
 			String, {
+				var path = PathName(sound);
+
 				case(
-					{PathName(sound).isFile},
+					{SLiCE.isAudioFile(path.fullPath)},
 					{
-						var file = PathName(sound);
-						if(sf.openRead(file.fullPath)) {
-							sf.close;
-							n = name ? file.fileNameWithoutExtension.asSymbol;
-							buffers[n] = Buffer.read(server, file.fullPath);
-						};
+						n = name ? path.fileNameWithoutExtension.asSymbol;
+						buffers[n] = Buffer.read(server, path.fullPath);
 					},
 
-					{PathName(sound).isFolder},
+					{path.isFolder},
 					{
-						PathName(sound).entries.do{|file|
-							if(sf.openRead(file.fullPath)) {
-								sf.close;
+						path.entries.do{|file|
+							if(SLiCE.isAudioFile(file.fullPath)) {
 								if(name.notNil) {
 									n = (name ++ "-" ++ file.fileNameWithoutExtension).asSymbol;
 									buffers[n] = Buffer.read(server, file.fullPath);
@@ -391,9 +450,14 @@ SLiCE {
 						], synthGroup);
 					};
 				}{
-					"No hwInput set. Sending MIDI, without allocating an audio return synth.".warn;
+					"No hwInput set!".warn;
+					"You can still send MIDI but the receiving synth is not routed through SLiCE.".warn;
 				};
 			},
+
+			/*SlcCvInstr {
+
+			}*/
 
 			{
 				"Sound must be either
