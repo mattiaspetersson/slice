@@ -4,6 +4,7 @@ SLiCE {
 	var synthGroup, fxGroup, masterBus, reverbBus, masterSynth, buffers;
 	var waveshaperBuffers, fx, fxBus;
 	var currentlyLoadedSynthDefs, <midiInstruments, <cvInstruments, usedNames, reservedSynthControls;
+	var <externalControllers;
 	var busyUntil;
 	classvar <instance;
 
@@ -15,6 +16,7 @@ SLiCE {
 
 	init {
 		MIDIClient.init;
+		MIDIIn.connectAll;
 		server = Server.default;
 		serverOptions = server.options;
 		this.setServerOptions(serverOptions);
@@ -23,6 +25,7 @@ SLiCE {
 		fx = Dictionary[];
 		midiInstruments = Dictionary[];
 		cvInstruments = Dictionary[];
+		externalControllers = Dictionary[];
 		pathToSounds = pathToSounds;
 		busyUntil = Array.fill(16, 0);  // keeps track of free midi voices
 		currentlyLoadedSynthDefs = List[];
@@ -106,7 +109,7 @@ SLiCE {
 					freqs = ~detunedFreq.value.asArray; // includes scale, tuning, root etc.
 					amps = ~amp.value.asArray;
 					sustains = ~sustain.value.asArray;
-					numVoices = ~numVoices ? 8; // the number of channels should correspond to the number of voices
+					numVoices = ~numVoices ? 1; // the number of channels should correspond to the number of voices
 					channels = Array.series(numVoices);
 					range = ~bendRange ? 1; // semitones; MUST match the synth
 					tail = ~tail ? 0.5; // release time in seconds
@@ -121,7 +124,7 @@ SLiCE {
 						var bend = ((exact - note) / range * 8192 + 8192).round.asInteger.clip(0, 16383);
 						var sus = sustains.wrapAt(i);
 						// pick the channel that has been free longest (or will be free first)
-						var chan = channels.minItem { |c| busyUntil[c] };
+						var chan = channels.minItem {|c| busyUntil[c]};
 
 						common = (
 							type: \midi, midiout: midiInstruments[~sound][\midiOut], chan: chan,
@@ -346,15 +349,16 @@ SLiCE {
 		tempoClock.tempo = bpm/60;
 	}
 
-	// setups assume a path to folder with 4 sub-folders: samples, midi, synths, and fx.
+	// setups assume a path to folder with 5 sub-folders: samples, midi, synths, fx, and crtrls.
 	// those folders can contain several files and sub-folders, arranged how you like it.
 	loadSetup {|path|
-		var smp, mid, syn, fx;
+		var smp, mid, syn, fx, ctl;
 
 		smp = (path +/+ "samples").withTrailingSlash;
 		mid = (path +/+ "midi").withTrailingSlash;
 		syn = (path +/+ "synths").withTrailingSlash;
 		fx = (path +/+ "fx").withTrailingSlash;
+		ctl = (path +/+ "ctrls").withTrailingSlash;
 
 		PathName(smp).deepFiles.do{|f|
 			var n, p = PathName(f.fullPath);
@@ -383,6 +387,14 @@ SLiCE {
 		};
 
 		PathName(fx).deepFiles.do{|f|
+			var p = PathName(f.fullPath);
+
+			if(p.extension == "scd") {
+				p.fullPath.load;
+			};
+		};
+
+		PathName(ctl).deepFiles.do{|f|
 			var p = PathName(f.fullPath);
 
 			if(p.extension == "scd") {
@@ -501,7 +513,6 @@ SLiCE {
 			},
 
 			CVSynth, {
-				//l.addSound(\serge, CVSynth(pitchChan: 56, gateChan: 57), \mono, 26, (cutoff: (chan: 58, volts: [0, 8]), res: (chan: 59, volts: [0, 5]));
 				if(cvInstruments[name].notNil) {
 					if(cvInstruments[name][\hwInputSynth].notNil) {
 						cvInstruments[name][\hwInputSynth].free;
@@ -548,7 +559,7 @@ SLiCE {
 					};
 				}{
 					"No hwInput set!".warn;
-					"You can still send CV but the receiving synth is not routed through SLiCE.".warn;
+					"You can still send CV but the receiving synth's output is not routed through SLiCE.".warn;
 				};
 
 			},
@@ -585,6 +596,53 @@ and the input channel index the synth is connected to.
 		fx[name].free;
 		currentlyLoadedSynthDefs.remove(name);
 		SynthDef.removeAt(name);
+	}
+
+	addCtrl { |name, type, msgArray|
+		var old = externalControllers[name];
+		var bus = old !? { old[\ctrlBus] } ?? { Bus.control(server, 1) };
+		var freeInput;
+
+		if([\midi, \osc, \cv].includes(type).not) {
+			"Type must be either midi, osc, or cv".warn;
+			^nil
+		};
+
+		old !? { old[\freeInput].value };
+
+		switch(type,
+			\midi, {  // msgArray: [ccNum, chan]
+				var func = MIDIFunc.cc({ |val| bus.set(val / 127) }, msgArray[0], msgArray[1]);
+				freeInput = { func.free };
+			},
+			\osc, {   // msgArray: [path, inLo, inHi]
+				var lo = msgArray[1] ? 0, hi = msgArray[2] ? 1;
+				var func = OSCFunc({ |msg| bus.set(msg[1].linlin(lo, hi, 0, 1)) }, msgArray[0]);
+				freeInput = { func.free };
+			},
+			\cv, {    // msgArray: [soundcardInput, inLo, inHi]
+				var lo = msgArray[1] ? -1, hi = msgArray[2] ? 1;
+				var synth = {
+					var sig = A2K.kr(SoundIn.ar(msgArray[0]));
+					Out.kr(bus, sig.linlin(lo, hi, 0, 1).clip(0, 1));
+				}.play(server);
+				freeInput = { synth.free };
+			}
+		);
+
+		externalControllers[name] = (
+			ctrlBus: bus,
+			type: type,
+			freeInput: freeInput,
+			free: { freeInput.value; bus.free }
+		);
+	}
+
+	removeCtrl { |name|
+		externalControllers[name] !? { |c|
+			c[\free].value;
+			externalControllers.removeAt(name);
+		};
 	}
 
 	listSounds {

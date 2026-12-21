@@ -1,0 +1,357 @@
+CLASS:: CVSynth
+SUMMARY:: A pattern-playable CV/gate voice for DC-coupled audio interfaces, with auxiliary CVs and oscillator tracking calibration
+CATEGORIES:: Control
+RELATED:: Classes/Pbind, Classes/Pdef, Classes/Event, Classes/ControlSpec, Classes/Scale, Classes/Tuning, Classes/NodeProxy, Classes/Ndef
+
+DESCRIPTION::
+CVSynth represents one voice of a modular synthesizer that is controlled with control voltages. It outputs DC signals on the outputs of a DC-coupled audio interface (for example an Expert Sleepers ES-9): a 1 V/octave pitch CV, an optional gate, and any number of auxiliary CVs, for filter cutoff, resonance, VCA level and so on.
+
+The voice is played from patterns through a custom event type, code::\cv::. It plays the pitch that the standard event machinery computes, so code::\degree::, code::\scale:: (including tunings), code::\octave::, code::\root::, code::\ctranspose::, code::\detune::, code::\freq:: and code::\midinote:: all work as they do for any other instrument.
+
+An optional calibration measures the actual tracking of an oscillator through an audio input and compensates for scale errors, offsets and non-linearity, so that the pitch that comes out of the oscillator is the pitch that the pattern asks for.
+
+SUBSECTION:: Requirements
+
+LIST::
+## A DC-coupled audio interface. AC-coupled outputs remove the DC that the CVs consist of.
+## The server must have enough output channels for the channels you use (code::s.options.numOutputBusChannels::).
+## code::voltsPerUnit:: must match your interface: the voltage that a full-scale digital value of 1.0 produces. The default is 10 (ES-9). Check it with a multimeter.
+## For calibration: the oscillator's audio output patched to an audio input of the interface.
+::
+
+SUBSECTION:: Signal flow
+
+A single persistent synth is created by link::#-start::, placed at the tail of the server's default group. Each event only sends code::n_set:: bundles to it, timed with the event's latency, so the CVs stay in sync with any audio synths played from the same pattern. Values stay in place until the next event that changes them.
+
+SUBSECTION:: Event keys
+
+The code::\cv:: event type reads the following keys from the event.
+
+DEFINITIONLIST::
+## Pitch keys (code::\degree::, code::\freq:: and so on)
+|| The finished frequency, including detune, is used. If it is an array (chords), the first element is used, because the voice is monophonic. A frequency is converted to volts with link::#-voltsForFreq::.
+## code::\sustain::
+|| Gate length, in beats. It is normally computed as code::\dur * \legato::.
+## code::\sendGate::
+|| If code::false::, no gate is sent for this event. Useful for drones. Has no effect if there is no gate channel.
+## code::\retrig::
+|| Overrides link::#-retrigger:: for this event.
+## code::\glide::
+|| Portamento time in seconds, applied to the pitch CV from this event on. It stays in effect until the next event that sets it, or until link::#-glide_:: is called.
+## code::\latency::
+|| Defaults to the server's latency.
+## Aux keys
+|| Any key that matches an aux CV name sets that CV. See below.
+::
+
+Rests do not reach the event type.
+
+SUBSECTION:: Gate behavior
+
+The pitch CV is sent at the event's latency, and the gate rises link::#-gateDelay:: seconds later, so that the pitch has settled when the envelope starts. The gate falls after code::\sustain:: beats. If a new note starts while the gate is still open, the gate is dropped and raised again if link::#-retrigger:: is true, and otherwise it is left open (legato). Only the most recent note closes the gate.
+
+SUBSECTION:: Auxiliary CVs
+
+The aux argument of link::#*new:: defines named CV outputs. Each entry is an Event or Dictionary with the keys:
+
+DEFINITIONLIST::
+## code::chan::
+|| The hardware output channel (0-based).
+## code::spec::
+|| A link::Classes/ControlSpec:: (or a symbol that is converted to one). It defines the units that you write in patterns. The default is code::\unipolar::, that is 0 to 1.
+## code::volts::
+|| An array code::[low, high]:: with the voltage range that the whole spec range is mapped to. The default is code::[0, 5]::.
+::
+
+Values in patterns are given in spec units, and the synth maps them from the spec to the voltage range. Before the first value arrives, the CV sits at the low end of the voltage range.
+
+An aux value can be:
+
+LIST::
+## A number. It is set as the CV and stays until changed. Numbers are clipped to the spec range.
+## An link::Classes/Ndef:: or other link::Classes/NodeProxy::, a link::Classes/Bus::, or a bus map symbol such as code::\c12:: or code::\a12::. The bus is mapped to the aux, so the CV follows it continuously. The modulator must output values in spec units (0 to 1 for the default spec). A later numeric value unmaps it again.
+## An code::SlcMod:: object, if the SlcMod class is installed. Its Ndef is mapped, as above. The event type calls code::SlcMod.sync:: before the event is read.
+::
+
+Declare all aux CVs before calling link::#-start::, because the SynthDef is built from them. To change the set of aux CVs later, change link::#-aux:: and call link::#-start:: again.
+
+NOTE::
+When a modulator is stopped or freed, its bus is freed too, but the aux control stays mapped to that bus index. To park the CV at a fixed value, send a number, for example code::~vco.setAux(\cutoff, 0.5)::.
+::
+
+SUBSECTION:: Calibration
+
+Without calibration, pitch is converted with an ideal 1 V/octave scale and code::refFreq:: at 0 V. With calibration, link::#-calibrate:: sweeps a range of voltages, measures the oscillator's frequency at each step by counting waveform cycles at the audio input, and stores a table of voltage against log2 of the frequency. From then on, link::#-voltsForFreq:: inverts this table: it finds the voltage at which the oscillator actually produces the requested frequency, interpolating linearly and extrapolating with the end segments. This also makes the absolute pitch correct, whatever the oscillator's 0 V frequency is.
+
+The table is used immediately after calibration. It is stored in the instance, so use link::#-saveCalibration:: and link::#-loadCalibration:: to keep it between sessions. The table describes one setting of the oscillator, so recalibrate if you change its range or coarse tuning, after it has warmed up, or when it has drifted.
+
+Tips for good measurements: calibrate the oscillator itself, with nothing between it and the input that changes level or frequency (a lowpass filter in the path will distort the result), keep its level steady and the input gain below clipping, and open any VCA or filter that follows it.
+
+CLASSMETHODS::
+
+METHOD:: new
+Creates a CVSynth. Call link::#-start:: before playing it.
+
+ARGUMENT:: pitchChan
+The hardware output channel for the 1 V/octave pitch CV (0-based).
+
+ARGUMENT:: gateChan
+The hardware output channel for the gate. If code::nil::, there is no gate.
+
+ARGUMENT:: aux
+An Event or Dictionary that defines the auxiliary CVs. See the description. The default is an empty Event.
+
+ARGUMENT:: server
+The server. The default is code::Server.default::.
+
+RETURNS:: A new CVSynth.
+
+INSTANCEMETHODS::
+
+SUBSECTION:: Lifecycle
+
+METHOD:: start
+Adds the SynthDef, which is built from link::#-aux::, and creates the persistent synth. If a synth already exists it is freed first. The CVs are at their initial values until the first event, and the gate is closed. The calibration table is kept.
+
+RETURNS:: A Routine. The synth is created when the server has processed the SynthDef, so wait for it before sending the first event, or call it in a waitForBoot block.
+
+METHOD:: free
+Frees the synth and resets the gate state.
+
+METHOD:: pbind
+A convenience method that creates a link::Classes/Pbind:: that plays this voice. It is equivalent to code::Pbind(\type, \cv, \cvsynth, this, ...)::.
+
+ARGUMENT:: ... args
+Key-value pairs, as for Pbind.
+
+RETURNS:: A Pbind.
+
+SUBSECTION:: Control
+
+METHOD:: setAux
+Sets an aux CV from the language, outside of a pattern.
+
+ARGUMENT:: key
+The name of the aux CV.
+
+ARGUMENT:: val
+A number in spec units, or a modulator (an Ndef, Bus, bus map symbol or SlcMod). A number unmaps a modulator that is mapped. Nothing happens if the aux is not defined or the synth is not running.
+
+METHOD:: glide
+Portamento time, in seconds, of the pitch CV. The default is 0. Setting it updates the running synth.
+
+METHOD:: voltsForFreq
+Converts a frequency to the voltage that the pitch CV needs. If there is no calibration, this is code::log2(freq / refFreq)::. Otherwise the calibration table is inverted. The result is clipped to plus or minus link::#-voltsPerUnit::.
+
+ARGUMENT:: freq
+The frequency in Hz.
+
+RETURNS:: The voltage, in volts.
+
+SUBSECTION:: Calibration
+
+METHOD:: calibrate
+Measures the oscillator's tracking and builds the calibration table. The voltage sweeps from code::vLo:: to code::vHi::, and for each point the voltage is set, the synth waits code::settle:: seconds, and the frequency is measured over code::window:: seconds by counting cycles with sample-accurate edge times. The frequency, the signal level and the number of cycles are posted for each point.
+
+A point is rejected if there are fewer than four cycles, if the signal level is below three times code::minAmp::, or if the frequency is above code::maxFreq::. After at least one successful point, the sweep ends early when four points in a row are rejected. When the sweep is done, points where the frequency does not increase are discarded, so that the table can be inverted, and link::#-report:: is called. If fewer than two points remain, calibration fails with a warning and no table is stored. The pitch glide is switched off during calibration.
+
+ARGUMENT:: inChan
+The hardware input channel (0-based) that the oscillator's audio output is connected to.
+
+ARGUMENT:: vLo
+The lowest voltage of the sweep.
+
+ARGUMENT:: vHi
+The highest voltage of the sweep.
+
+ARGUMENT:: step
+The voltage step.
+
+ARGUMENT:: settle
+Seconds to wait after setting each voltage before measuring.
+
+ARGUMENT:: window
+Seconds of measurement per point. At least four cycles are needed, so very low frequencies need a longer window.
+
+ARGUMENT:: holdGate
+If true and there is a gate channel, the gate is held open during calibration, for oscillators that are gated by a VCA.
+
+ARGUMENT:: minAmp
+Signal level threshold. It is the floor for the comparator's hysteresis, and points with a level below three times this value are rejected. Lower it for quiet oscillators.
+
+ARGUMENT:: maxFreq
+Frequencies above this are not trusted, because counting cycles gets unreliable near the Nyquist frequency. The default (code::nil::) is 0.35 times the sample rate.
+
+ARGUMENT:: action
+A function that is called with this CVSynth when calibration is done.
+
+RETURNS:: A Routine, or code::nil:: if the synth has not been started.
+
+METHOD:: report
+Posts a summary of the calibration: the number of points, the measured octaves per volt, the frequency at 0 V, and the largest deviation from a straight line, in cents.
+
+METHOD:: clearCalibration
+Removes the calibration table, so that pitch is converted with the ideal scale again.
+
+METHOD:: saveCalibration
+Writes the calibration table to a file.
+
+ARGUMENT:: path
+The file path.
+
+METHOD:: loadCalibration
+Reads a calibration table that was saved with link::#-saveCalibration:: and posts the report.
+
+ARGUMENT:: path
+The file path.
+
+METHOD:: calVolts
+The voltages of the calibration table, or code::nil:: if not calibrated.
+
+METHOD:: calLog2
+The base-2 logarithms of the measured frequencies of the calibration table, or code::nil:: if not calibrated.
+
+SUBSECTION:: Settings
+
+METHOD:: refFreq
+The frequency at 0 V that is used when there is no calibration. The default is 261.6256 Hz (MIDI note 60), so with the default octave of a Pbind, degree 0 gives 0 V.
+
+METHOD:: voltsPerUnit
+The voltage that a digital value of 1.0 corresponds to. The default is 10. It is built into the synth when link::#-start:: is called, so call link::#-start:: again after changing it.
+
+METHOD:: gateVolts
+The voltage of the gate when it is high. The default is 5.
+
+METHOD:: retrigger
+If true (the default), the gate is dropped between overlapping notes so that envelopes are retriggered.
+
+METHOD:: gateDelay
+The time in seconds by which the pitch leads the gate. It is also the shortest time that the gate is low when retriggering. The default is 0.003.
+
+SUBSECTION:: Accessors
+
+METHOD:: server
+The server.
+
+METHOD:: pitchChan
+The pitch output channel.
+
+METHOD:: gateChan
+The gate output channel, or code::nil::.
+
+METHOD:: aux
+The aux CV definitions.
+
+METHOD:: synth
+The running Synth, or code::nil::.
+
+METHOD:: defName
+The name of the SynthDef that is built by link::#-start::.
+
+SUBSECTION:: Internal
+
+METHOD:: playEvent
+Plays an event. It is called by the code::\cv:: event type, and you do not need to call it.
+
+ARGUMENT:: ev
+The event.
+
+METHOD:: auxName
+The name of the synth control for an aux CV.
+
+ARGUMENT:: key
+The aux name.
+
+RETURNS:: A Symbol.
+
+METHOD:: auxValue
+Converts an event or user value to what is sent to the aux control: a number is returned as it is, and an Ndef, Bus, bus map symbol or SlcMod becomes a bus map symbol. Anything else gives code::nil::.
+
+ARGUMENT:: def
+The aux definition.
+
+ARGUMENT:: val
+The value.
+
+EXAMPLES::
+
+SUBSECTION:: Setting up and playing
+
+code::
+(
+~vco = CVSynth(
+	pitchChan: 2, gateChan: 3,
+	aux: (
+		cutoff: (chan: 4, spec: ControlSpec(0, 1), volts: [0, 8]),
+		res:    (chan: 5, volts: [0, 5])
+	)
+);
+~vco.voltsPerUnit = 10;   // check this with a multimeter
+~vco.start;
+)
+
+(
+Pdef(\bass, ~vco.pbind(
+	\scale, Scale.minor(\just),
+	\degree, Pseq([0, 2, 4, 7, 4, 2], inf),
+	\octave, 4,
+	\dur, 0.25, \legato, 0.6,
+	\cutoff, Pwhite(0.2, 0.9)
+)).play;
+)
+
+// the same thing with the event type spelled out
+Pbind(\type, \cv, \cvsynth, ~vco, \degree, Pseq([0, 4, 7], inf), \dur, 0.5).play;
+
+Pdef(\bass).stop;
+::
+
+SUBSECTION:: Calibrating the oscillator
+
+Patch the oscillator's audio output to audio input 0 and set its pitch input to the CV output.
+
+code::
+~vco.calibrate(inChan: 0, vLo: -5, vHi: 5.5);
+
+// store the table, and restore it in a later session (after ~vco.start)
+~vco.saveCalibration("~/vco1.cal".standardizePath);
+~vco.loadCalibration("~/vco1.cal".standardizePath);
+
+// compare with the ideal 1 V/oct scale
+~vco.clearCalibration;
+::
+
+SUBSECTION:: Modulating an aux CV
+
+code::
+// a modulator in spec units (0 to 1 for the default spec)
+Ndef(\lfo, { SinOsc.kr(0.1).range(0, 1) });
+
+~vco.setAux(\cutoff, Ndef(\lfo));      // map it
+~vco.setAux(\cutoff, 0.5);             // unmap again, and park the value
+
+// or from a pattern
+Pdef(\bass, ~vco.pbind(\degree, Pseq([0, 2, 4], inf), \dur, 0.25, \cutoff, Ndef(\lfo))).play;
+::
+
+An aux with a spec in physical units takes the modulator in the same units:
+
+code::
+(
+~vco2 = CVSynth(4, 5, (
+	cutoff: (chan: 6, spec: ControlSpec(200, 5000, \exp), volts: [0, 8])
+));
+~vco2.start;
+)
+
+~vco2.setAux(\cutoff, 1000);                           // a number, in Hz
+Ndef(\sweep, { SinOsc.kr(0.05).exprange(300, 3000) });
+~vco2.setAux(\cutoff, Ndef(\sweep));                    // a modulator, in Hz
+::
+
+SUBSECTION:: Cleaning up
+
+code::
+Pdef(\bass).stop;
+~vco.free;
+::

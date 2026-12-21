@@ -1,86 +1,253 @@
 TITLE:: SlcMod
-summary:: Adapter for seamless use of Node Proxies as control inputs in SLiCE patterns.
-categories:: Live Coding, Patterns
-related:: Classes/SLiCE, Classes/Ndef
+summary:: Modulation sources for SLiCE patterns, built on Ndef, with optional external controller input
+categories:: Libraries>SLiCE
+related:: Classes/Ndef, Classes/Pdef, Classes/Pbind, Classes/Pcollect, Classes/MIDIFunc, Classes/OSCFunc
 
 DESCRIPTION::
-Adapter class that promotes the use of Node Proxies as modulators in patterns. As part of the SLiCE live coding environment, it automatically converts an Ndef output to a relevant modulator. From a user perspective, a defined Ndef will be automatically converted to a server side-control or audio rate modulator, or a lang-side OSC modulator where appropriate.
+SlcMod is an adapter that lets an link::Classes/Ndef:: be used as a value inside an event pattern. A single SlcMod can feed three kinds of destination:
+
+list::
+## strong::Synth parameters:: (such as code::\cutoff::). The Ndef's bus is mapped straight onto the synth control, so modulation runs on the server at full resolution.
+## strong::CV control of hardware synths.:: When the receiving synth writes to a DC-coupled soundcard output, the modulator drives control voltage through the same bus mapping.
+## strong::MIDI CC:: on a MIDI instrument. A small reader synth samples the Ndef and sends the values as control change messages through the instrument's MIDI output.
+## strong::Language-side parameters:: that must be plain numbers (such as code::\dur:: or code::\degree::). The Ndef's current value is read once per event.
+::
+
+An SlcMod starts when a pattern first uses it and stops automatically a short time after the last pattern releases it, so unused modulators do not keep running on the server.
+
+subsection::Using an external controller
+
+Controllers are defined with link::Classes/SLiCE#-addCtrl::, which supports MIDI, OSC and CV inputs, and removed with link::Classes/SLiCE#-removeCtrl::. Whatever the input, the controller's bus holds a value from 0 to 1.
+
+code::
+SLiCE.instance.addCtrl(\knob3, \midi, [21, 0]);
+SLiCE.instance.addCtrl(\knob1, \midi, [22, 0]);
+::
+
+If the key of an SlcMod (or the code::ctrl:: argument) matches a controller defined with code::SLiCE.instance.addCtrl::, the function receives that controller's value as a bipolar signal in the range -1 to 1, like an LFO. This makes code::range::, code::exprange::, code::unipolar:: and friends work as usual. Without a function, the raw 0 to 1 value is output.
+
+The controller has to exist before the SlcMod is created.
+
+code::
+SLiCE.instance.addCtrl(\knob3, \midi, [21, 0]); // assumes that SLiCE is running!
+
+Slc(\x,
+	\sound, \saw,
+	\lpf, SlcMod(\knob3, { |val| val.exprange(400, 1200) }),
+	\dur, SlcMod(\knob1, { |val| val.range(0.25, 1.5) })
+);
+::
+
+subsection::Language-side parameters
+
+Values like code::\dur:: are computed by the language before the event is played, so they cannot hold an SlcMod object. They are handled in two ways:
+
+list::
+## code::SlcMod.resolve:: replaces the SlcMod in the event with its current number. It must be applied to each event as it leaves the pattern, before anything computes with code::dur::. This matters because a Pdef or EventPatternProxy with a quant wraps the old stream when its source is replaced, and that wrapper reads each event's delta.
+## code::.lang:: returns a Pfunc that yields the number directly. It needs no wrapper, and can be used instead of code::resolve::.
+::
+
+The parameters that are handled are listed in link::#*langParams::. Until the SlcMod is running, the default from that dictionary is used.
+
+code::
+// wrapping the pattern once, where the Pdef is created
+Slc {
+	*new { |key ...args|
+		^Pdef(key, Pcollect({ |ev| SlcMod.resolve(ev) }, Pbind(*args)));
+	}
+}
+::
+
+NOTE::
+Language-side values are read with code::getSynchronous::, which requires a local server. They are sampled once per event, so a value that changes during a note is only picked up at the next event.
+::
 
 CLASSMETHODS::
 
-METHOD:: all
-A dictionary of all currently active SlcMods.
-
-METHOD:: initClass
-
 METHOD:: new
-Returns a new SlcMod, comprised of an Ndef, a Synth that reads the Ndef's bus and sends the data back to the language.
-argument:: key
-A unique identifier symbol for the SlcMod (and the Ndef).
-argument:: func
-The Ndef symth function.
-argument:: rate
-The update frequency of the reader synth.
+Create an SlcMod, or return the existing one registered under code::key::. If one already exists, its function (and controller) is replaced and the same object is returned, so re-evaluating a pattern updates the modulator in place.
 
+ARGUMENT:: key
+A symbol naming the modulator. It is also the name of the Ndef, and, unless code::ctrl:: is given, the name of the external controller to read.
+
+ARGUMENT:: func
+A function for the Ndef source. When the key (or code::ctrl::) names an external controller, the function receives its value as a bipolar signal. If nil with a controller, the unipolar value is output. If nil and no controller exists, the Ndef has no source.
+
+ARGUMENT:: rate
+Rate in Hz at which the reader synth sends values to MIDI outputs. Only relevant when the SlcMod drives MIDI CC. Default 30.
+
+ARGUMENT:: ctrl
+Optional name of an external controller to read, if different from code::key::. Use this to map one controller to several parameters with different functions, since each SlcMod key holds only one function.
+
+code::
+\cutoff, SlcMod(\knob3, { |val| val.exprange(400, 1200) }),
+\amp,    SlcMod(\knob3amp, { |val| val.unipolar * 0.3 }, ctrl: \knob3)
+::
+
+returns:: An SlcMod.
+
+METHOD:: all
+A dictionary of all SlcMods by key. Objects stay in it after Cmd-. so that patterns holding them can revive them.
+
+METHOD:: releaseTime
+Seconds to wait before stopping a mod that no pattern uses any longer. Default 1.
+
+METHOD:: leaseMargin
+Extra seconds, beyond an event's delta, to wait for a pattern's next event before releasing its bindings. Default 0.5.
+
+METHOD:: langParams
+An IdentityDictionary of the event keys that need numbers, with a default value for each. The default is used until the SlcMod is running. Keys can be added or changed.
+
+code::
+SlcMod.langParams[\dur] = 1;
+SlcMod.langParams[\myParam] = 0;
+::
+
+The initial keys are code::\dur, \delta, \stretch, \div, \prob, \legato, \degree, \note, \octave, \ctranspose:: and code::\mtranspose::.
+
+METHOD:: sync
+Call once at the top of each event type, before any adapters. Registers which SlcMods the event uses, starts them, and releases mods that the pattern no longer uses. Language-side parameters are replaced with numbers here as a fallback, but this is too late for code that reads the event's delta earlier, so use link::#*resolve:: in the pattern as well.
+
+ARGUMENT:: envir
+The event.
+
+METHOD:: resolve
+Replace SlcMods in the parameters listed in link::#*langParams:: with their current values, and keep the mods alive.
+
+ARGUMENT:: event
+The event, modified in place.
+
+ARGUMENT:: hold
+Seconds the mod stays alive after the last event that used it. Make this longer than your longest code::dur::.
+
+returns:: The event.
+
+METHOD:: releaseOwner
+Release all bindings held by a pattern's routine.
+
+ARGUMENT:: owner
+The routine.
+
+METHOD:: synthMod
+Adapter for synth parameters. Returns the mapped bus if the event value is an SlcMod, otherwise the plain value.
+
+ARGUMENT:: envir
+The event.
+
+ARGUMENT:: key
+The event key to read.
+
+ARGUMENT:: defaultValue
+Returned if the key is not set. Default 0.
+
+METHOD:: midiMod
+Adapter for MIDI control changes. If the event value is an SlcMod, registers a CC target so that the mod's values are sent to the instrument's MIDI output. Otherwise sends the plain value (or the default) once.
+
+ARGUMENT:: envir
+The event. Needs code::\sound:: to name an instrument in code::SLiCE.instance.midiInstruments::, and optionally code::\channels::.
+
+ARGUMENT:: key
+The event key to read.
+
+ARGUMENT:: ccNum
+The MIDI control change number.
+
+ARGUMENT:: defaultValue
+Used if the key is not set. Default 0.
+
+METHOD:: buildSynthDefs
+Defines the reader SynthDefs, code::\slcModReader_ar:: and code::\slcModReader_kr::. Call once after the server has booted.
+
+METHOD:: cmdPeriod
+Called on Cmd-. Stops all mods and clears all bindings. The objects stay registered and revive when a pattern uses them again.
 
 INSTANCEMETHODS::
 
-METHOD:: consumers
-A List of pattern parameter names that is modulated by this SlcMod.
-
-METHOD:: updateNdef
-Private method that updates the embedded Ndef function when the SlcMod is changed and re-run.
-
-METHOD:: replyID
-A UniqueID, used by the receiving OSCdef in the SLiCE pattern. Set automatically.
-
 METHOD:: key
-The unique identifier symbol of the SlcMod.
-
-METHOD:: oscKey
-The unique identifier symbol used by the receiving OSCdef.
-
-METHOD:: init
-
-METHOD:: free
-Frees the SlcMod, its embedded Ndef, the reader synth, and the receiving OSCdef.
+The name of this modulator.
 
 METHOD:: ndef
-Returns the embedded Ndef of the SlcMod.
+The underlying link::Classes/Ndef::, or nil while the mod is stopped.
 
+METHOD:: ndefBus
+The Ndef's bus, or nil while the mod is stopped.
+
+METHOD:: replyID
+The unique ID used in the reader synth's OSC replies.
+
+METHOD:: oscKey
+The key of this mod's OSC responder.
+
+METHOD:: consumers
+A dictionary of the current bindings, from slot name to parameter name.
+
+METHOD:: running
+True while the Ndef is active.
+
+METHOD:: start
+Start the Ndef and the reader synth. Does nothing if already running.
+
+METHOD:: stop
+Stop the Ndef and reader, and remove the Ndef from the Ndef space.
+
+METHOD:: free
+Remove the mod permanently. Do not call while a pattern still uses it.
+
+METHOD:: setFunc
+Replace the function and/or controller. Cancels any pending stop, restarts the mod if needed, and updates the Ndef source if it is running.
+
+ARGUMENT:: newFunc
+A new function, or nil to keep the current one.
+
+ARGUMENT:: newCtrl
+A new controller name, or nil to keep the current one.
+
+METHOD:: value
+The current value as a number, read from the bus. Returns the default if the mod is not yet running, or has just been restarted.
+
+ARGUMENT:: default
+Returned until the mod is ready. For code::\dur:: this should be a safe nonzero value.
+
+METHOD:: lang
+A pattern that yields the mod's current value for each event, and keeps the mod running. An alternative to link::#*resolve:: that needs no wrapper.
+
+ARGUMENT:: default
+Used until the mod is ready.
+
+ARGUMENT:: hold
+Seconds to keep the mod alive after the last event. Default 4.
+
+code::
+\dur, SlcMod(\knob1, { |val| val.range(0.25, 1.5) }).lang(0.5)
+::
+
+METHOD:: bind
+Register a pattern slot as a consumer, and start the mod if it is stopped. Called by link::#*sync::.
+
+METHOD:: unbind
+Remove a consumer. When none are left the mod stops after link::#*releaseTime::.
 
 EXAMPLES::
 
 code::
-l = SLiCE(); // start SLiCE
-
-// add a sound of the MIDI instrument type.
-// here, assuming a running Korg Polysix plugin, listening on the IAC Driver Bus 1.
-// add one or more controllers as an event of (arbitrary) key-value pairs representing
-// parameter names and MIDI CC numbers.
 (
-l.addSound(
-	\polysix,
-	MIDIEndPoint("IAC Driver", "Bus 1"),
-	\stereo,
-	nil,
-	(p6filterFreq: 34)
-);
-)
+// a MIDI knob controlling cutoff and note length
+SLiCE.instance.addCtrl(\knob3, \midi, [21, 0]);
+SLiCE.instance.addCtrl(\knob1, \midi, [22, 0]);
 
-(
-Slc(\a,
-	\sound, \polysix,
-	\ctranspose, Prand([0, -12, 12], inf),
-	\note, Prand([0, 3, 5, 8, 10], inf),
-	// use the MIDI CC in the pattern and modulate it using a SlcMod.
-	\p6filterFreq, SlcMod(\filterLfo, {SinOsc.ar(0.8).range(20, 40)}),
-	\reverb, 0.3,
-	\reverse, 0,
-	\amp, Pwhite(0.4, 1.0),
-	\dur, 0.25
+Slc(\lead,
+	\sound, \saw,
+	\degree, Pseq([0, 2, 4, 7], inf),
+	\saw, SlcMod(\knob3, { |val| val.exprange(400, 1200).lag(0.05) }),
+	\dur, SlcMod(\knob1, { |val| val.range(0.25, 1.5) })
 ).play;
 )
 
-Slc(\a).stop
+// a lang-side LFO as modulator, no controller involved
+Slc(\lfo,
+	\sound, \saw,
+	\degree, Pseq([0, 3, 5], inf),
+	\lpf, SlcMod(\wobble, { SinOsc.kr(0.2).exprange(300, 3000) }),
+	\dur, 0.25
+).play;
 ::

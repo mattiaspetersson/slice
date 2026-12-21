@@ -1,20 +1,36 @@
 /*
 Adapter class for SLiCE, for plugging in Ndef's into non-control inputs of patterns.
 I.e., for use with MIDI instruments and lang-side lfo:s.
+
+If the key (or the optional ctrl: argument) matches an entry in
+SLiCE.instance.externalControllers, the function receives that controller's
+value as a bipolar (-1..1) signal, like an LFO. With no function, the raw
+0..1 value is output.
+
+  SLiCE.instance.addCtrl(\knob3, \midi, [21, 0]);
+  \cutoff, SlcMod(\knob3, { |val| val.range(400, 1200) })
+  \amp,    SlcMod(\knob3amp, { |val| val.unipolar * 0.3 }, ctrl: \knob3)
+
+Language-side parameters (dur, degree, octave, ... see langParams) can also
+take an SlcMod directly. sync replaces it with the mod's current value, read
+once per event. Until the mod is running, the default from langParams is used.
+
+  \dur, SlcMod(\knob1, { |val| val.range(0.25, 1.5) })
 */
 
 SlcMod {
-	var <key, func, rate;
+	var <key, func, rate, ctrl;
 	var server, <ndef, <ndefBus, reader, <replyID, <oscKey;
 	var <consumers;    // slot -> param name
 	var midiTargets;   // slot -> (ccNum -> [midiOut, channels])
-	var <running, generation, stopToken;
+	var <running, generation, stopToken, ready;
 
 	classvar <all;
 	classvar bindings; // event routine -> (param -> SlcMod)
 	classvar leases;   // event routine -> id of its latest expiry check
 	classvar <>releaseTime; // seconds to wait before stopping an unused mod
 	classvar <>leaseMargin; // extra seconds to wait for a pattern's next event
+	classvar <>langParams;  // lang-side params that need numbers -> default value
 
 	*initClass {
 		all = IdentityDictionary.new;
@@ -22,17 +38,30 @@ SlcMod {
 		leases = IdentityDictionary.new;
 		releaseTime = 1;
 		leaseMargin = 0.5;
+		langParams = IdentityDictionary[
+			\dur -> 0.5,
+			\delta -> 0.5,
+			\stretch -> 1,
+			\div -> 1,
+			\prob -> 1.0,
+			\legato -> 0.8,
+			\degree -> 0,
+			\note -> 0,
+			\octave -> 4,
+			\ctranspose -> 0,
+			\mtranspose -> 0
+		];
 		CmdPeriod.add(this);
 	}
 
-	*new { |key, func, rate = 30|
+	*new { |key, func, rate = 30, ctrl|
 		var existing;
 		key = key.asSymbol;
 		existing = all[key];
 		if(existing.isNil) {
-			^super.newCopyArgs(key, func, rate).init;
+			^super.newCopyArgs(key, func, rate, ctrl !? { ctrl.asSymbol }).init;
 		} {
-			^existing.setFunc(func);
+			^existing.setFunc(func, ctrl);
 		};
 	}
 
@@ -44,6 +73,7 @@ SlcMod {
 		replyID = UniqueID.next;
 		oscKey = ("SlcMod_" ++ replyID).asSymbol;
 		running = false;
+		ready = false;
 		generation = 0;
 		stopToken = 0;
 		this.start;
@@ -60,7 +90,7 @@ SlcMod {
 		thisGeneration = generation;
 		all[key] = this;
 
-		ndef = Ndef(key, func);
+		ndef = Ndef(key, this.prSource);
 		ndefBus = ndef.bus;
 
 		// one responder per SlcMod, serving all of its MIDI targets
@@ -92,6 +122,11 @@ SlcMod {
 					\replyID, replyID,
 					\rate, rate
 				]);
+				// give the Ndef a moment to write real values to its bus
+				0.1.wait;
+				if(running and: { generation == thisGeneration }) {
+					ready = true;
+				};
 			};
 		};
 	}
@@ -99,6 +134,7 @@ SlcMod {
 	stop {
 		if(running.not) { ^this };
 		running = false;
+		ready = false;
 		OSCdef(oscKey).free;
 		reader !? { reader.free };
 		reader = nil;
@@ -118,14 +154,75 @@ SlcMod {
 		if(all[key] === this) { all.removeAt(key) };
 	}
 
-	setFunc { |newFunc|
+	setFunc { |newFunc, newCtrl|
 		stopToken = stopToken + 1; // cancel any pending stop
 		newFunc !? { func = newFunc };
+		newCtrl !? { ctrl = newCtrl.asSymbol };
 		if(running) {
-			newFunc !? { ndef.source = func };
+			if(newFunc.notNil or: { newCtrl.notNil }) {
+				ndef.source = this.prSource;
+			};
 		} {
 			this.start;
 		};
+	}
+
+	// the source the Ndef actually runs
+	prSource {
+		var c = SLiCE.instance.externalControllers[ctrl ? key];
+		var f = func;
+		var index;
+
+		// not a controller: behaves exactly as a plain SlcMod
+		if(c.isNil) { ^f };
+
+		// controller bus holds 0..1; hand the function a bipolar signal
+		index = c[\ctrlBus].index;
+		f = f ? { |val| val.unipolar };
+		^{ f.value(In.kr(index).linlin(0, 1, -1, 1)) };
+	}
+
+	// ---------- language-side values ----------
+
+	// current value as a number, for parameters that must be numbers.
+	// Returns default until the mod is running (and for non-local servers).
+	value { |default = 0|
+		^if(ready and: { ndefBus.notNil }) {
+			ndefBus.getSynchronous
+		} {
+			default
+		};
+	}
+
+	// optional explicit form: a pattern that reads the value each event
+	//   \dur, SlcMod(\knob1, { |val| val.range(0.25, 1.5) }).lang(0.5)
+	// hold = seconds the mod stays alive after the last event
+	lang { |default = 0, hold = 4|
+		^Pfunc { this.prLang(default, hold) }
+	}
+
+	// value for one event; keeps the mod alive for hold seconds
+	prLang { |default = 0, hold = 4|
+		stopToken = stopToken + 1;
+		if(running.not) { this.start };
+		this.prScheduleStop(hold);
+		^this.value(default)
+	}
+
+	// Replace SlcMods in lang-side params (see langParams) with numbers.
+	// Use on events as they leave a pattern, before anything computes with
+	// dur, e.g. before a Psync:
+	//   Pcollect({ |ev| SlcMod.resolve(ev) }, pattern)
+	//   pattern.collect { |ev| SlcMod.resolve(ev) }
+	// hold = seconds a mod stays alive after the last event that used it
+	*resolve { |event, hold = 16|
+		langParams.keysValuesDo { |param, default|
+			var v = event[param];
+			if(v.isKindOf(SlcMod)) {
+				event[param] = v.prLang(default, hold);
+			};
+		};
+		^event
 	}
 
 	// ---------- bindings ----------
@@ -142,11 +239,11 @@ SlcMod {
 		if(consumers.isEmpty) { this.prScheduleStop };
 	}
 
-	prScheduleStop {
+	prScheduleStop { |wait|
 		var token;
 		stopToken = stopToken + 1;
 		token = stopToken;
-		SystemClock.sched(releaseTime, {
+		SystemClock.sched(wait ? releaseTime, {
 			if((token == stopToken) and: { consumers.isEmpty }) {
 				this.stop;
 			};
@@ -175,6 +272,15 @@ SlcMod {
 				// e.g. after switching from a MIDI instrument to a sample.
 				// Rests leave them alone, so CCs continue through rests.
 				if(isRest.not) { value.prClearTargets(slot) };
+			};
+		};
+
+		// Parameters the language computes with (dur etc.) can't hold an
+		// SlcMod, so swap in its current value. Done in a separate pass,
+		// since the event can't be modified while it is being iterated.
+		current.keysValuesDo { |param, mod|
+			langParams[param] !? { |default|
+				envir[param] = mod.value(default);
 			};
 		};
 
