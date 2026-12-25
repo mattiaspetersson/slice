@@ -1,25 +1,278 @@
 TITLE:: Slc
-summary:: Simple wrapper for SLiCE that returns a Pdef/Pbind combo.
-categories:: Live Coding, Patterns
-related:: Classes/SLiCE, Classes/Pdef, Classes/Pbind
+summary:: Pattern definitions for SLiCE event types, with manual triggering, and subdivision.
+categories:: Libraries>SLiCE
+related:: Classes/SlcMod, Classes/Pdef, Classes/Pbind, Classes/Event
 
 DESCRIPTION::
-A simple addition to the SLiCE live coding environmen that saves us from having to write the very useful Pdef/Pbind combination.
+Slc defines event patterns for SLiCE. code::Slc(key, ...)::  takes the arguments of a link::Classes/Pbind:: and returns a link::Classes/Pdef:: stored under code::key::, so it can be played, stopped and replaced like any Pdef. Beyond that it adds:
 
-Usage:
+list::
+## strong::Event definitions.:: The parent event for code::\note:: and the code::\bendMidi:: event type are defined here, together with event subdivision (code::\div::). The parent event sets the instrument to be used for each event through the code::\sound:: key. It automatically detects the instument type (\sample, \synth, \midi, or \cv). It also handles routing within the code::SLiCE:: system and displays all used synth and fx parameters for the running pattern.
+## strong::Manual triggering.:: Events with code::\manual, true:: wait for a trigger, sent with code::next::, before they are played.
+## strong::Modulators in any parameter.:: link::Classes/SlcMod:: objects can be used in synth parameters as well as in language-side parameters such as MIDI control change, and code::\dur:: . Slc resolves them as events leave the pattern.
+::
+
 code::
-Slc(
-	\name,
-	\note, Pseq([0, 1, 2, 3], inf)
+Slc(\a,
+	\sound, \saw,
+	\degree, Pseq([0, 2, 4, 7], inf),
+	\dur, 0.25,
+	\lpf, SlcMod(\knob3, { |val| val.exprange(400, 1200) })
+).play(quant: 4);
+::
+
+subsection::Event definitions
+
+Slc registers two things for SLiCE patterns when SuperCollider starts, see link::#*installEvents:::
+
+definitionList::
+## parent event for code::\note:: || Run for each event before it is played. It selects the sound from code::\sound:: (a buffer, a SynthDef, a MIDI instrument or a CV instrument), sets the event type, maps modulators into every synth parameter, applies probability (code::\prob::, default 1), sets the output buses, group and waveshaper buffers, and subdivides the event.
+note::
+The parent event assumes the default code::\note:: event type and changes the type according to the code::\sound:: key. Thus, you should never set the code::\type:: in Slc patterns!
+::
+## code::\bendMidi:: || An event type that plays microtonally on MIDI instruments by sending a pitch bend before each note, using one MIDI channel per voice. It reads code::\detunedFreq::, code::\amp::, code::\sustain::, code::\sound:: and the keys code::\numVoices:: (number of channels, default 1), code::\bendRange:: (in semitones, default 1, which must match the receiving synth), code::\tail:: (the release time, in seconds, default 0.5), code::\strum::, code::\lag:: and code::\timingOffset::.
+::
+
+subsection::Manual triggering
+
+When an event has code::\manual:: set to true, it is held back until a trigger arrives. Events without it, or with it set to false, are played as usual at their normal time. code::\manual:: can be a pattern, so that only some steps wait:
+
+code::
+(
+Slc(\a,
+	\sound, \sine,
+	\note, Pseq([0, 3, 5, [2, 7, 10], [-2, 2, 3, 7]], inf),
+	\manual, Pseq([true, false, false, true, false], inf),
+	\dur, 0.25
+).play(quant: 4);
+)
+
+Slc(\a).next; // let the next waiting step through
+::
+
+This can, for example, be used for having one pattern trigger another. Here the steps of code::\a:: that are marked manual follow the steps of code::\b::, and the other steps play on their own:
+
+code::
+(
+Slc(\b,
+	\sound, \sine,
+	\ctranspose, 36,
+	\legato, 0.2,
+	\dur, 0.25,
+	\x, Pfunc { Slc(\a).next; 0 }
+).play(quant: 4);
+)
+::
+
+note::
+The Pfunc returns a number, since a nil from a pattern value would end the pattern.
+::
+
+Triggers can also come from hardware:
+
+code::
+MIDIdef.noteOn(\step, { Slc(\a).next }, 36);
+::
+
+subsection::Timing
+
+Waiting works by yielding short rests until a trigger has arrived, so a trigger is acted on within link::#*pollDur:: beats. Use a power of two fraction of a beat (the default is 1/64) so that the checks line up with the beat grid.
+
+After an event, the next one follows after code::\dur:: as in any pattern. The exception is a manual event that is followed by another manual event. It doesn't hold back the next one, which waits for its own trigger anyway, so a fast series of triggers isn't limited by code::\dur::. Setting code::\delta:: in an event overrides this.
+
+At most link::#*maxPending:: triggers are kept (by default one), so triggers sent while a pattern wasn't playing can't cause a burst of events when it starts. A trigger that arrives before a manual event is due is kept for it, which also lets the first event of a pattern play when the trigger comes at the very moment it starts.
+
+NOTE::
+Slc looks one event ahead in the pattern to decide the timing, so pattern values for a step (including Pfunc side effects) are evaluated one step before the step plays.
+::
+
+subsection::Modulators
+
+link::Classes/SlcMod:: objects are used for modulation of parameters of various defined sound types in the SLiCE system. Those are used in Slc patterns like this:
+
+code::
+(
+Slc(\a,
+	\sound, \sine,
+	\ctranspose, Prand([0, -12, 12], inf),
+	\degree, Prand([[0, 2, 3], [4, 5, 10], [-1, 1, 6]], inf),
+    \scale, Scale.pelog,
+	\tremolo, 0.7,
+	\lpf, SlcMod(\filterMod, {SinOsc.ar(0.9).range(300, 3000)}),
+	\lpr, 0.3,
+	\tremoloRate, Pwhite(1, 8),
+	\delay, 0.1,
+	\delTime, 1/8,
+	\delFbTime, 4,
+	\reverb, 0.2,
+	\amp, Pseq([0.2, 0.15, 0.1], inf),
+	\dur, Pwhite(0.25, 4),
+	\pan, SlcMod(\panMod, {SinOsc.ar(1.6)}),
+	\saturation, SlcMod(\satMod, {SinOsc.ar(9).range(2, 32)}),
+	\prob, 0.9
+).play(quant: 4);
+)
+::
+
+link::Classes/SlcMod:: objects normally feed synth parameters and MIDI CC. Parameters that the language computes with, such as code::\dur::, can only hold numbers. Slc replaces an SlcMod in those parameters with its current value as each event leaves the pattern, before a Pdef with a quant reads the event's delta. See link::Classes/SlcMod#*langParams:: for the list of parameters. The value is read once per event, after any wait for a trigger.
+
+code::
+Slc(\x, \sound, \sine, \dur, SlcMod(\knob1, { |val| val.range(0.25, 1.5) })).play;
+::
+
+subsection::Subdivision
+
+If an event has code::\div:: greater than one, its duration is divided into that many equal parts, and the event is played once for each part. The extra parts are scheduled by the event itself, which is why the pattern doesn't see them as separate events. The event's delta is not changed.
+
+code::\divEnv:: shapes the amplitude of the parts. A number gives a ramp from the first part (at the event's own amplitude) to that factor on the last part. An array of levels gives an envelope through those levels, with equal time for each segment, and code::\divCurve:: sets the curve (default code::\lin::). A function or other object that returns one of these is also accepted. The envelope is read at evenly spaced points from the first part to the last.
+
+code::
+(
+Slc(\roll,
+	\sound, \pulse,
+	\degree, Pseq([0, 3, 5], inf),
+	\dur, 1,
+	\div, 4,
+	\divEnv, 0.2 // fades each roll out
 ).play;
+)
 ::
 
 CLASSMETHODS::
 
 METHOD:: new
-argument:: key
-A unique identifier symbol for the pattern.
-argument:: ... args
-Key-value pairs for the Pbind.new
+Define a pattern, or get a handle to an existing one.
 
-See the documentation for Pdef and Pbind for more detailed info.
+ARGUMENT:: key
+A symbol naming the pattern.
+
+ARGUMENT:: ... args
+The key and value pairs of a link::Classes/Pbind::. If there are none, no pattern is defined and a handle to the existing one is returned. The handle can trigger and control it, see the instance methods.
+
+returns:: With arguments, a link::Classes/Pdef::. Without, an Slc handle.
+
+code::
+Slc(\a, \sound, \sine, \note, Pseq([0, 3, 5], inf), \manual, true).play;
+Slc(\a).next;
+::
+
+METHOD:: next
+Trigger a pattern by key. The same as code::Slc(key).next(n)::.
+
+ARGUMENT:: key
+The pattern to trigger.
+
+ARGUMENT:: n
+The number of triggers. Default 1.
+
+METHOD:: stop
+Stop all patterns and discard all waiting triggers.
+
+METHOD:: pollDur
+The number of beats between checks for a trigger, for events that wait. A power of two fraction of a beat keeps the checks on the beat grid. Default 1/64.
+
+METHOD:: maxPending
+The largest number of triggers that can be kept waiting for a pattern. Triggers beyond it are dropped. Default 1. Raise it if you want code::next(3):: to let three events through.
+
+METHOD:: pending
+A dictionary of the number of unused triggers for each pattern. Useful for debugging.
+
+code::
+Slc.pending.postln;
+::
+
+METHOD:: installEvents
+Register the code::\bendMidi:: event type and the parent event for code::\note::. This happens at startup, and can be called again to reinstall them while you are working on them.
+
+The functions look up code::SLiCE.instance:: each time an event is played, so the instance doesn't have to exist when they are installed.
+
+METHOD:: subDivide
+Subdivide an event according to the code::\div:: key as described above. Called from the parent event for code::\note::.
+
+ARGUMENT:: envir
+The event, which is modified in place.
+
+INSTANCEMETHODS::
+
+METHOD:: key
+The name of the pattern the handle refers to.
+
+METHOD:: next
+Allow a number of manual events to play, up to link::#*maxPending:: in total.
+
+ARGUMENT:: n
+The number of triggers. Default 1.
+
+METHOD:: clear
+Discard triggers that haven't been used yet.
+
+METHOD:: isPlaying
+Whether the pattern is playing.
+
+returns:: A Boolean.
+
+METHOD:: pdef
+The link::Classes/Pdef:: the handle refers to.
+
+METHOD:: play
+Play the pattern. Arguments are passed on to link::Classes/Pdef#-play::.
+
+METHOD:: stop
+Stop the pattern and discard its waiting triggers.
+
+EXAMPLES::
+
+code::
+
+code::
+l = SLiCE(); // enter SLiCE
+
+(
+l.bpm(72); // set the tempo in beats per minute
+l.master(\revTime, 3); // set the reverb decay time (0.1 - inf)
+l.master(\saturation, 4); // set the saturation amount (1 - 99)
+
+Slc(\a,
+	\sound, \sine,
+	\ctranspose, Prand([0, -12, 12], inf),
+	\note, Prand([0, 3, 5, 8, 10], inf),
+	\rel, 3,
+	\atk, 0.66,
+	\tremolo, 0.5,
+	\tremoloRate, Pwhite(1, 8),
+	\shaper, 1.0,
+	\shaperBufA, 1,
+	\shaperBufB, Pwhite(0, 7),
+	\shaperMorph, Ndef(\morph, {SinOsc.ar(0.9)}),
+	\shaperWarp, Pmeanrand(1.0, 8.0),
+	\delay, 0.2,
+	\reverb, 0.3,
+	\amp, Pseq([0.2, 0.15, 0.1] * 0.8, inf),
+	\dur, 0.25,
+	\prob, 0.4
+).play;
+)
+
+Slc(\a).stop;
+
+(
+// a pattern that follows another. Steps 1 and 4 of each five wait for a trigger
+// from b, the other steps play on their own.
+Slc(\a,
+	\sound, \pulse,
+	\note, Pseq([0, 3, 5], inf),
+	\manual, Pseq([true, false, false, true, false], inf),
+	\dur, 0.25,
+	\legato, 0.1
+).play(quant: 4);
+
+Slc(\b,
+	\ctranspose, 36,
+	\dur, 0.25,
+	\legato, 0.1,
+	\x, Pfunc { Slc(\a).next; 0 }
+).play(quant: 4);
+)
+
+Slc.stop;
+::

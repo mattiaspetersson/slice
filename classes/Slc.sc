@@ -1,9 +1,413 @@
-Slc {
+/*Slc {
 	*new { |key ...args|
 		^Pdef(key, Pcollect({|ev| SlcMod.resolve(ev, 16)}, Pbind(*args)));
 	}
 
 	*stop {
 		Pdef.all.keysValuesDo { |k, v| v.stop };
+	}
+}*/
+
+/*
+Slc(key, ...args)   defines a Pdef from Pbind args and returns it.
+Slc(key)            returns a handle to an existing pattern (no redefinition).
+
+Events with \manual, true wait for a trigger before they are played. All
+other events are played as usual:
+
+  Slc(\a, \manual, true, \note, Pseq([0, 3, 5], inf), \dur, 0.25).play;
+  Slc(\a).next;      // play the next event
+
+\manual can also be a pattern, e.g. Pseq([true, false, false], inf), so that
+only some events wait. This also makes it easy to follow another pattern:
+
+  Slc(\b, \dur, 0.25, \x, Pfunc { Slc(\a).next; 0 }).play(quant: 4);
+
+Waiting is done by yielding short rests until a trigger has arrived, so a
+trigger is acted on within Slc.pollDur beats. Use a power of two fraction of
+a beat (the default is 1/64) so that the checks line up with the beat grid.
+
+Timing: after an event, the next one follows after dur as in any pattern. The
+exception is a manual event that is followed by another manual event. It
+doesn't hold back the next one, which waits for its trigger anyway, so a fast
+series of triggers isn't limited by dur. Set \delta in an event to override.
+
+At most Slc.maxPending triggers are kept (default 1), so triggers sent while
+the pattern wasn't playing can't cause a burst. A trigger that comes in
+before a manual event is due is kept for it, which is also what lets the first
+event of a pattern play when the trigger arrives at the very moment it starts.
+Slc.stop and a handle's stop and clear empty the queue.
+
+Events:
+Slc also defines the \bendMidi event type and the parent event for \note
+(see installEvents). They are installed at startup, and can be reinstalled
+while developing with Slc.installEvents. They get everything they need from
+SLiCE.instance when an event is played.
+*/
+
+Slc {
+	classvar <>pollDur = 0.015625; // beats between checks for a trigger (1/64)
+	classvar <>maxPending = 1;     // most triggers that can be waiting
+	classvar <pending;             // key -> number of unused triggers
+
+	var <key;
+
+	*initClass {
+		pending = IdentityDictionary.new;
+		StartUp.add { this.installEvents };
+	}
+
+	*new { |key ...args|
+		key = key.asSymbol;
+
+		// no pattern given: a handle for triggering an existing one
+		if(args.isEmpty) { ^super.newCopyArgs(key) };
+
+		^Pdef(key, Pcollect(
+			{ |ev| SlcMod.resolve(ev) },
+			this.prManual(key, Pbind(*args))
+		));
+	}
+
+	*stop {
+		Pdef.all.keysValuesDo { |k, v| v.stop };
+		pending.clear;
+	}
+
+	*next { |key, n = 1|
+		^this.new(key).next(n)
+	}
+
+	// holds back events with \manual, true until a trigger arrives
+	*prManual { |key, pattern|
+		^Prout { |inval|
+			var stream = pattern.asStream;
+			var ev = stream.next(inval);
+			var nxt;
+
+			while { ev.notNil } {
+				if(ev[\manual] == true) {
+					while { (pending[key] ? 0) <= 0 } {
+						inval = Event.silent(pollDur).yield;
+					};
+					pending[key] = pending[key] - 1;
+				};
+
+				// read mod values now, after any wait
+				SlcMod.resolve(ev);
+
+				// look one event ahead: a manual event followed by another
+				// manual event only needs to wait for that one's trigger
+				nxt = stream.next(inval);
+				if(ev[\manual] == true and: { ev[\delta].isNil }) {
+					if(nxt.notNil and: { nxt[\manual] == true }) {
+						ev[\delta] = pollDur;
+					};
+				};
+
+				inval = ev.yield;
+				ev = nxt;
+			};
+		}
+	}
+
+	// ---------- events ----------
+
+	/*
+	Registers the \bendMidi event type and the parent event for \note.
+	The functions look up SLiCE.instance each time an event is played, so
+	nothing here depends on the instance existing when this runs.
+	SLiCE needs getters for: busyUntil, midiInstruments, synthGroup, masterBus,
+	fxBus, reverbBus, tempoClock, waveshaperBuffers, buffers, cvInstruments,
+	reservedSynthControls, server and fx.
+	*/
+	*installEvents {
+		// a MIDI event type that can play microtonally using pitch bend
+		Event.addEventType(\bendMidi, {
+			var slc = SLiCE.instance;
+			var freqs, amps, sustains, numVoices, channels, range, tail;
+			SlcMod.sync(currentEnvironment);
+
+			if(currentEnvironment.isRest.not) {
+				freqs = ~detunedFreq.value.asArray; // includes scale, tuning, root etc.
+				amps = ~amp.value.asArray;
+				sustains = ~sustain.value.asArray;
+				numVoices = ~numVoices ? 1; // the number of channels should correspond to the number of voices
+				channels = Array.series(numVoices);
+				range = ~bendRange ? 1; // semitones; MUST match the synth
+				tail = ~tail ? 0.5; // release time in seconds
+
+				currentEnvironment[\channels] = channels;
+				currentEnvironment[\bendRange] = range;
+
+				freqs.do { |freq, i|
+					var common;
+					var exact = freq.cpsmidi;
+					var note = exact.round.asInteger;
+					var bend = ((exact - note) / range * 8192 + 8192).round.asInteger.clip(0, 16383);
+					var sus = sustains.wrapAt(i);
+					// pick the channel that has been free longest (or will be free first)
+					var chan = channels.minItem { |c| slc.busyUntil[c] };
+
+					common = (
+						type: \midi, midiout: slc.midiInstruments[~sound][\midiOut], chan: chan,
+						lag: ~lag + (i * ~strum), timingOffset: ~timingOffset
+					);
+
+					slc.busyUntil[chan] = thisThread.seconds
+					+ (sus / thisThread.clock.tempo) + tail;
+
+					common.copy.putAll((midicmd: \bend, val: bend)).play;
+
+					common.copy.putAll((
+						midicmd: \noteOn,
+						// the small offset prevents e.g. 59.99999 truncating to 59
+						freq: (note + 0.0001).midicps,
+						amp: amps.wrapAt(i),
+						sustain: sus
+					)).play;
+				};
+
+				if(slc.midiInstruments[~sound][\controllers].isKindOf(Event)) {
+					slc.midiInstruments[~sound][\controllers].keysValuesDo { |k, v|
+						SlcMod.midiMod(currentEnvironment, k, v);
+					};
+				};
+			};
+		});
+
+		Event.addParentType(\note, (
+			finish: {
+				var slc = SLiCE.instance;
+				SlcMod.sync(currentEnvironment);
+				currentEnvironment[\prob] = ~prob ? 1.0;
+				currentEnvironment[\group] = slc.synthGroup;
+				currentEnvironment[\out] = slc.masterBus;
+				currentEnvironment[\fxOut] = slc.fxBus;
+				currentEnvironment[\reverbOut] = slc.reverbBus;
+				currentEnvironment[\beatDur] = { SLiCE.instance.tempoClock.beatDur };
+				currentEnvironment[\eventDur] = ~dur ? 1.0;
+
+				if(~shaperBufA.notNil) {
+					currentEnvironment[\shaperBufA] = slc.waveshaperBuffers[~shaperBufA % slc.waveshaperBuffers.size];
+				} {
+					currentEnvironment[\shaperBufA] = slc.waveshaperBuffers[0];
+				};
+				if(~shaperBufB.notNil) {
+					currentEnvironment[\shaperBufB] = slc.waveshaperBuffers[~shaperBufB % slc.waveshaperBuffers.size];
+				} {
+					currentEnvironment[\shaperBufB] = slc.waveshaperBuffers[1];
+				};
+
+				// check probability and select sounds if true, else \rest
+				if([\note, \rest].wchoose(
+					[currentEnvironment[\prob], 1 - currentEnvironment[\prob]]) == \note
+				) {
+					var snd;
+					snd = slc.buffers[~sound] ? SynthDescLib.global[~sound] ? slc.midiInstruments[~sound] ?? {
+						if(slc.cvInstruments[~sound].notNil) { slc.cvInstruments[~sound][\cvSynth] }
+					};
+
+					switch(snd.class,
+						Buffer, {
+							var usedSynthControls;
+
+							// set the \buf key
+							currentEnvironment[\buf] = slc.buffers[~sound].bufnum;
+
+							// check numChannels and select \instrument
+							case { slc.buffers[~sound].numChannels == 1 } {
+								currentEnvironment[\instrument] = \samplePlayerMono
+							};
+							case { slc.buffers[~sound].numChannels == 2 } {
+								currentEnvironment[\instrument] = \samplePlayerStereo
+							};
+
+							// pipe modulators into all relevant parameters
+							usedSynthControls = SynthDescLib.global[currentEnvironment[\instrument]].controlDict;
+							usedSynthControls.keysValuesDo { |k, v|
+								if(slc.reservedSynthControls.includes(k).not) {
+									currentEnvironment[k] = SlcMod.synthMod(currentEnvironment, k, v.defaultValue);
+								}
+							};
+						},
+
+						SynthDesc, {
+							var usedSynthControls;
+
+							// set the \instrument directly
+							currentEnvironment[\instrument] = ~sound;
+
+							// pipe modulators into all relevant parameters
+							usedSynthControls = SynthDescLib.global[currentEnvironment[\instrument]].controlDict;
+							usedSynthControls.keysValuesDo { |k, v|
+								if(slc.reservedSynthControls.includes(k).not) {
+									currentEnvironment[k] = SlcMod.synthMod(currentEnvironment, k, v.defaultValue);
+								}
+							};
+						},
+
+						Event, {
+							currentEnvironment[\type] = \bendMidi;
+
+							// pipe modulators into all relevant parameters for the already running input synth
+							slc.server.bind { slc.midiInstruments[~sound][\hwInputSynth].set(
+								\beatDur, currentEnvironment[\beatDur],
+								\eventDur, currentEnvironment[\eventDur],
+								\pan, SlcMod.synthMod(currentEnvironment, \pan, 0),
+								\lpf, SlcMod.synthMod(currentEnvironment, \lpf, 16000),
+								\lpr, SlcMod.synthMod(currentEnvironment, \lpr, 0.1),
+								\hpf, SlcMod.synthMod(currentEnvironment, \hpf, 20),
+								\hpr, SlcMod.synthMod(currentEnvironment, \hpr, 0.1),
+								\saturation, SlcMod.synthMod(currentEnvironment, \saturation, 1.0),
+								\reverb, SlcMod.synthMod(currentEnvironment, \reverb, 0.0),
+								\delTime, SlcMod.synthMod(currentEnvironment, \delTime, 0.5),
+								\delFbTime, SlcMod.synthMod(currentEnvironment, \delFbTime, 3),
+								\delay, SlcMod.synthMod(currentEnvironment, \delay, 0.0),
+								\vibrato, SlcMod.synthMod(currentEnvironment, \vibrato, 0.0),
+								\vibratoRate, SlcMod.synthMod(currentEnvironment, \vibratoRate, 6.0),
+								\tremolo, SlcMod.synthMod(currentEnvironment, \tremolo, 0.0),
+								\tremoloRate, SlcMod.synthMod(currentEnvironment, \tremoloRate, 4.0),
+								\shaper, SlcMod.synthMod(currentEnvironment, \shaper, 0.0),
+								\shaperBufA, currentEnvironment[\shaperBufA],
+								\shaperBufB, currentEnvironment[\shaperBufB],
+								\shaperMorph, SlcMod.synthMod(currentEnvironment, \shaperMorph, 0.0),
+								\shaperWarp, SlcMod.synthMod(currentEnvironment, \shaperWarp, 1.0)
+							)};
+						},
+
+						CVSynth, {
+							var usedSynthControls;
+							currentEnvironment[\type] = \cv;
+							currentEnvironment[\cvsynth] = slc.cvInstruments[~sound][\cvSynth];
+
+							// pipe modulators into all relevant parameters
+							usedSynthControls = SynthDescLib.global[currentEnvironment[\cvsynth].defName].controlDict;
+							usedSynthControls.keysValuesDo { |k, v|
+								if(slc.reservedSynthControls.includes(k).not) {
+									currentEnvironment[k] = SlcMod.synthMod(currentEnvironment, k, v.defaultValue);
+								}
+							};
+
+							// pipe modulators into all relevant parameters for the already running input synth
+							slc.server.bind { slc.cvInstruments[~sound][\hwInputSynth].set(
+								\beatDur, currentEnvironment[\beatDur],
+								\eventDur, currentEnvironment[\eventDur],
+								\pan, SlcMod.synthMod(currentEnvironment, \pan, 0),
+								\lpf, SlcMod.synthMod(currentEnvironment, \lpf, 16000),
+								\lpr, SlcMod.synthMod(currentEnvironment, \lpr, 0.1),
+								\hpf, SlcMod.synthMod(currentEnvironment, \hpf, 20),
+								\hpr, SlcMod.synthMod(currentEnvironment, \hpr, 0.1),
+								\saturation, SlcMod.synthMod(currentEnvironment, \saturation, 1.0),
+								\reverb, SlcMod.synthMod(currentEnvironment, \reverb, 0.0),
+								\delTime, SlcMod.synthMod(currentEnvironment, \delTime, 0.5),
+								\delFbTime, SlcMod.synthMod(currentEnvironment, \delFbTime, 3),
+								\delay, SlcMod.synthMod(currentEnvironment, \delay, 0.0),
+								\vibrato, SlcMod.synthMod(currentEnvironment, \vibrato, 0.0),
+								\vibratoRate, SlcMod.synthMod(currentEnvironment, \vibratoRate, 6.0),
+								\tremolo, SlcMod.synthMod(currentEnvironment, \tremolo, 0.0),
+								\tremoloRate, SlcMod.synthMod(currentEnvironment, \tremoloRate, 4.0),
+								\shaper, SlcMod.synthMod(currentEnvironment, \shaper, 0.0),
+								\shaperBufA, currentEnvironment[\shaperBufA],
+								\shaperBufB, currentEnvironment[\shaperBufB],
+								\shaperMorph, SlcMod.synthMod(currentEnvironment, \shaperMorph, 0.0),
+								\shaperWarp, SlcMod.synthMod(currentEnvironment, \shaperWarp, 1.0)
+							)};
+						},
+
+						// if nothing matches set \type to \rest
+						{
+							currentEnvironment[\type] = \rest
+						}
+					);
+
+					// check for matching fx parameters and set them
+					slc.fx.keysValuesDo { |k, synth|
+						var def = SynthDescLib.global[synth.defName], usedFxControls;
+						if(def.notNil) {
+							usedFxControls = def.controlDict;
+							usedFxControls.keysValuesDo { |par, val|
+								if(slc.reservedSynthControls.includes(par).not) {
+									currentEnvironment[par] = SlcMod.synthMod(
+										currentEnvironment,
+										par,
+										val.defaultValue
+									);
+									slc.server.bind { synth.set(par, currentEnvironment[par]) };
+								};
+							};
+						};
+					};
+
+					if(~type == \midi or: { ~type == \bendMidi }) {
+						~amp = (~amp.value * (~midiAmpScale ? 2.0)).clip(0, 1);
+					};
+					// sub-divides the duration of the event according to the \div key
+					// can also apply an envelope to the divisions
+					Slc.subDivide(currentEnvironment); // doesn't work on MIDI instruments!
+				} { currentEnvironment[\type] = \rest };
+			}
+		));
+	}
+
+	// Sub-divides an event into \div equal parts, optionally shaping the
+	// amplitude of the parts with an envelope (\divEnv, \divCurve).
+	// Called from the parent event, so it plays the extra parts itself.
+	*subDivide { |envir|
+		var div = envir[\div] ? 1;
+		var env = envir[\divEnv].value;
+		var step, proto, amp, level;
+		var clock = thisThread.clock;
+
+		if(env.isNumber) { env = [1, env] };
+		if(env.isArray) {
+			env = Env(env, 1 ! (env.size - 1), envir[\divCurve] ? \lin);
+		};
+
+		if(div > 1) {
+			envir[\delta] = envir.delta;
+			step = envir[\dur] * envir[\stretch] / div;
+			envir[\dur] = envir[\dur] / div;
+
+			proto = envir.copy;
+			proto[\finish] = {};
+
+			if(env.notNil) {
+				amp = envir.use { ~amp.value };
+				level = { |i| amp * env.at(i / (div - 1) * env.duration) };
+				envir[\amp] = level.(0);
+			};
+
+			(div - 1).do { |i|
+				var ev = proto.copy;
+				if(env.notNil) { ev[\amp] = level.(i + 1) };
+				clock.sched(step * (i + 1), { ev.play; nil });
+			};
+		};
+	}
+
+	// ---------- handle ----------
+
+	// allow n more manual events to play, up to maxPending in total
+	next { |n = 1|
+		pending[key] = ((pending[key] ? 0) + n).min(maxPending);
+	}
+
+	isPlaying {
+		^(Pdef.all[key] !? { |p| p.isPlaying }) ? false
+	}
+
+	// discard triggers that have not been used yet
+	clear {
+		pending[key] = 0;
+	}
+
+	pdef { ^Pdef(key) }
+
+	play { |...args| ^this.pdef.play(*args) }
+
+	stop {
+		this.clear;
+		^this.pdef.stop
 	}
 }
