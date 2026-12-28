@@ -1,7 +1,7 @@
 SLiCE {
 	var pathToSounds;
 	var <server, serverOptions, <tempoClock;
-	var <synthGroup, fxGroup, <masterBus, <reverbBus, masterSynth, <buffers;
+	var <synthGroup, <fxGroup, <masterBus, <reverbBus, masterSynth, <buffers, masterParams;
 	var <waveshaperBuffers, <fx, <fxBus;
 	var currentlyLoadedSynthDefs, <midiInstruments, <cvInstruments, usedNames, <reservedSynthControls;
 	var <externalControllers;
@@ -26,6 +26,7 @@ SLiCE {
 		midiInstruments = Dictionary[];
 		cvInstruments = Dictionary[];
 		externalControllers = Dictionary[];
+		masterParams = Dictionary[];
 		pathToSounds = pathToSounds;
 		busyUntil = Array.fill(16, 0);  // keeps track of free midi voices
 		currentlyLoadedSynthDefs = List[];
@@ -65,6 +66,7 @@ SLiCE {
 			};
 
 			SlcMod.buildSynthDefs;
+			SlcSends.buildSynthDefs;
 
 			server.sync;
 
@@ -96,6 +98,7 @@ SLiCE {
 
 			server.sync;
 
+			ServerTree.add({ this.prRestore }, server);
 			if(pathToSounds.class == String) {this.loadSetup(pathToSounds)};
 		};
 	}
@@ -256,6 +259,7 @@ SLiCE {
 				midiInstruments[name] = (
 					midiOut: MIDIOut.newByName(sound.device, sound.name).latency_(server.latency),
 					hwInput: hwInput,
+					format: format,
 					controllers: ()
 				);
 
@@ -266,10 +270,17 @@ SLiCE {
 				};
 
 				if(hwInput.isInteger) {
+					this.prStartHwInput(name, midiInstruments[name]);
+				} {
+					"No hwInput set!".warn;
+					"You can still send MIDI but the receiving synth is not routed through SLiCE.".warn;
+				};
+
+				/*if(hwInput.isInteger) {
 					if(format == \mono) {
 						midiInstruments[name][\hwInputSynth] = Synth(\hwInputMono, [
 							\hwInBus, midiInstruments[name][\hwInput],
-							\fxOut, fxBus,
+							\fxOut, SlcSends.instrumentBus(name),
 							\out, masterBus,
 							\reverbOut, reverbBus,
 							\amp, 1.0,
@@ -278,7 +289,7 @@ SLiCE {
 					} {
 						midiInstruments[name][\hwInputSynth] = Synth(\hwInputStereo, [
 							\hwInBus, midiInstruments[name][\hwInput],
-							\fxOut, fxBus,
+							\fxOut, SlcSends.instrumentBus(name),
 							\out, masterBus,
 							\reverbOut, reverbBus,
 							\amp, 1.0,
@@ -288,7 +299,7 @@ SLiCE {
 				}{
 					"No hwInput set!".warn;
 					"You can still send MIDI but the receiving synth is not routed through SLiCE.".warn;
-				};
+				};*/
 			},
 
 			CVSynth, {
@@ -304,6 +315,7 @@ SLiCE {
 				cvInstruments[name] = (
 					cvSynth: sound,
 					hwInput: hwInput,
+					format: format,
 					controllers: controllers
 				);
 
@@ -317,10 +329,17 @@ SLiCE {
 				cvInstruments[name][\cvSynth].start;
 
 				if(hwInput.isInteger) {
+					this.prStartHwInput(name, cvInstruments[name]);
+				} {
+					"No hwInput set!".warn;
+					"You can still send CV but the receiving synth's output is not routed through SLiCE.".warn;
+				};
+
+				/*if(hwInput.isInteger) {
 					if(format == \mono) {
 						cvInstruments[name][\hwInputSynth] = Synth(\hwInputMono, [
 							\hwInBus, cvInstruments[name][\hwInput],
-							\fxOut, fxBus,
+							\fxOut, SlcSends.instrumentBus(name),
 							\out, masterBus,
 							\reverbOut, reverbBus,
 							\amp, 1.0,
@@ -329,7 +348,7 @@ SLiCE {
 					} {
 						cvInstruments[name][\hwInputSynth] = Synth(\hwInputStereo, [
 							\hwInBus, cvInstruments[name][\hwInput],
-							\fxOut, fxBus,
+							\fxOut, SlcSends.instrumentBus(name),
 							\out, masterBus,
 							\reverbOut, reverbBus,
 							\amp, 1.0,
@@ -339,8 +358,7 @@ SLiCE {
 				}{
 					"No hwInput set!".warn;
 					"You can still send CV but the receiving synth's output is not routed through SLiCE.".warn;
-				};
-
+				};*/
 			},
 
 			{
@@ -366,13 +384,17 @@ and the input channel index the synth is connected to.
 		{
 			SLiCE.buildFx(name, func);
 			server.sync;
-			currentlyLoadedSynthDefs.add(name); // not very safe! Should only happen if the above succeeded.
-			fx[name] = Synth(name, [\in, fxBus, \out, masterBus], fxGroup);
+			currentlyLoadedSynthDefs.add(name);
+			fx[name] !? { |old| old.free };
+			//fx[name] = Synth(name, [\in, SlcSends.effectBus(name), \out, masterBus], fxGroup);
+			fx[name] = Synth(name, [\in, SlcSends.effectBus(name).index, \out, masterBus], fxGroup);
 		}.fork;
 	}
 
 	removeFx {|name|
 		fx[name].free;
+		fx.removeAt(name);
+		SlcSends.removeEffect(name);
 		currentlyLoadedSynthDefs.remove(name);
 		SynthDef.removeAt(name);
 	}
@@ -391,12 +413,12 @@ and the input channel index the synth is connected to.
 
 		switch(type,
 			\midi, {  // msgArray: [ccNum, chan]
-				var func = MIDIFunc.cc({ |val| bus.set(val / 127) }, msgArray[0], msgArray[1]);
+				var func = MIDIFunc.cc({ |val| bus.set(val / 127) }, msgArray[0], msgArray[1]).permanent_(true);
 				freeInput = { func.free };
 			},
 			\osc, {   // msgArray: [path, inLo, inHi]
 				var lo = msgArray[1] ? 0, hi = msgArray[2] ? 1;
-				var func = OSCFunc({ |msg| bus.set(msg[1].linlin(lo, hi, 0, 1)) }, msgArray[0]);
+				var func = OSCFunc({ |msg| bus.set(msg[1].linlin(lo, hi, 0, 1)) }, msgArray[0]).permanent_(true);
 				freeInput = { func.free };
 			},
 			\cv, {    // msgArray: [soundcardInput, inLo, inHi]
@@ -412,6 +434,7 @@ and the input channel index the synth is connected to.
 		externalControllers[name] = (
 			ctrlBus: bus,
 			type: type,
+			msgArray: msgArray,
 			freeInput: freeInput,
 			free: { freeInput.value; bus.free }
 		);
@@ -466,8 +489,73 @@ and the input channel index the synth is connected to.
 		^usedNames;
 	}
 
-	master {|par, val|
+	/*master {|par, val|
 		server.bind{masterSynth.set(par, val)};
+	}*/
+
+	master {|par, val|
+		masterParams[par] = val;
+		server.bind{masterSynth.set(par, val)};
+	}
+
+	prStartHwInput { |name, inst|
+		if(inst[\hwInput].isInteger) {
+			inst[\hwInputSynth] = Synth(
+				if(inst[\format] == \mono) { \hwInputMono } { \hwInputStereo },
+				[
+					\hwInBus, inst[\hwInput],
+					//\fxOut, SlcSends.instrumentBus(name),
+					\fxOut, SlcSends.instrumentBus(name).index,
+					\out, masterBus,
+					\reverbOut, reverbBus,
+					\amp, 1.0,
+					\done, 0
+				],
+				synthGroup
+			);
+		};
+	}
+
+	// Cmd-. frees all nodes, but not buses, buffers or SynthDefs,
+	// so only the nodes have to be made again
+	prRestore {
+		fork {
+			SlcSends.reset;
+
+			synthGroup = Group(server);
+			fxGroup = Group.after(synthGroup);
+			server.sync;
+
+			masterSynth = Synth.after(fxGroup, \master,
+				[\in, masterBus, \revIn, reverbBus] ++ masterParams.getPairs
+			);
+
+			fx.keys.do { |name|
+				fx[name] = Synth(name, [\in, SlcSends.effectBus(name), \out, masterBus], fxGroup);
+			};
+
+			midiInstruments.keys.do { |name|
+				this.prStartHwInput(name, midiInstruments[name]);
+			};
+
+			cvInstruments.keys.do { |name|
+				var inst = cvInstruments[name];
+				inst[\cvSynth].server = server;
+				inst[\cvSynth].start;
+				this.prStartHwInput(name, inst);
+			};
+
+			externalControllers.keys.do { |name|
+				var c = externalControllers[name];
+				if(c[\type] == \cv) {
+					c[\freeInput] = {}; // the old synth is already gone
+					this.addCtrl(name, \cv, c[\msgArray]);
+				};
+			};
+
+			server.sync;
+			"SLiCE restored after cmd-period.".postln;
+		};
 	}
 
 	*synthFuncs {
@@ -675,13 +763,9 @@ and the input channel index the synth is connected to.
 
 	*buildFx {|name, func|
 		SynthDef(name, {|in, out|
-
-			var input, sig;
-
-			input = LeakDC.ar(In.ar(in, 2)) * name.kr(0).clip(0.0, 1.0);
-
-			sig = SynthDef.wrap(func, [\ar], [input]);
-
+			var input = LeakDC.ar(In.ar(in, 2));
+			var sig = SynthDef.wrap(func, [\ar], [input]);
+			sig = Sanitize.ar(sig);
 			Out.ar(out, sig);
 		}).add;
 	}

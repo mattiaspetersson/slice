@@ -1,13 +1,3 @@
-/*Slc {
-	*new { |key ...args|
-		^Pdef(key, Pcollect({|ev| SlcMod.resolve(ev, 16)}, Pbind(*args)));
-	}
-
-	*stop {
-		Pdef.all.keysValuesDo { |k, v| v.stop };
-	}
-}*/
-
 /*
 Slc(key, ...args)   defines a Pdef from Pbind args and returns it.
 Slc(key)            returns a handle to an existing pattern (no redefinition).
@@ -65,7 +55,7 @@ Slc {
 
 		^Pdef(key, Pcollect(
 			{ |ev| SlcMod.resolve(ev) },
-			this.prManual(key, Pbind(*args))
+			this.prManual(key, Pbind(\slcKey, key, *args))
 		));
 	}
 
@@ -183,7 +173,7 @@ Slc {
 				currentEnvironment[\prob] = ~prob ? 1.0;
 				currentEnvironment[\group] = slc.synthGroup;
 				currentEnvironment[\out] = slc.masterBus;
-				currentEnvironment[\fxOut] = slc.fxBus;
+				// \fxOut is set for each pattern by SlcSends.route, further down
 				currentEnvironment[\reverbOut] = slc.reverbBus;
 				currentEnvironment[\beatDur] = { SLiCE.instance.tempoClock.beatDur };
 				currentEnvironment[\eventDur] = ~dur ? 1.0;
@@ -320,6 +310,11 @@ Slc {
 							currentEnvironment[\type] = \rest
 						}
 					);
+
+					// set \fxOut and the send levels. Hardware instruments are routed by name.
+					if(~type != \rest) {
+						SlcSends.route(currentEnvironment, if([\bendMidi, \cv].includes(~type)) { ~sound });
+					};
 
 					// check for matching fx parameters and set them
 					slc.fx.keysValuesDo { |k, synth|
