@@ -104,18 +104,20 @@ Free the buses of all patterns and forget all records and send synths. Called by
 EXAMPLES::
 
 code::
+// start SLiCE
+l = SLiCE();
 (
 // an effect, and two patterns that send different amounts to it
-l.addFx(\echo, { |input|
+l.addFx(\echo, {|input|
 	CombL.ar(input, 1, \echoTime.kr(0.375), \echoDecay.kr(2))
 });
 
-Slc(\lead, \sound, \saw, \degree, Pseq([0, 2, 4, 7], inf), \dur, 0.25, \echo, 0.5).play;
-Slc(\bass, \sound, \sine, \degree, Pseq([0, -3], inf), \dur, 1, \echo, 0.0).play;
+Slc(\a, \sound, \saw, \degree, Pseq([0, 2, 4, 7], inf), \dur, 0.25, \echo, 0.5).play;
+Slc(\b, \sound, \sine, \degree, Pseq([0, -3], inf), \dur, 1, \echo, 0.0).play;
 )
 
 // the levels can be patterns, or modulators
-Slc(\lead, \sound, \saw, \degree, Pseq([0, 2, 4, 7], inf), \dur, 0.25,
+Slc(\a, \sound, \saw, \degree, Pseq([0, 2, 4, 7], inf), \dur, 0.25,
 	\echo, SlcMod(\knob3, { |val| val.unipolar })
 ).play;
 ::

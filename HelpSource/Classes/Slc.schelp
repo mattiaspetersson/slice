@@ -1,7 +1,7 @@
 TITLE:: Slc
 summary:: Pattern definitions for SLiCE event types, with manual triggering, and subdivision.
 categories:: Libraries>SLiCE
-related:: Classes/SlcMod, Classes/Pdef, Classes/Pbind, Classes/Event
+related:: Classes/SlcMod, Classes/SlcSends, Classes/Pdef, Classes/Pbind, Classes/Event
 
 DESCRIPTION::
 Slc defines event patterns for SLiCE. code::Slc(key, ...)::  takes the arguments of a link::Classes/Pbind:: and returns a link::Classes/Pdef:: stored under code::key::, so it can be played, stopped and replaced like any Pdef. Beyond that it adds:
@@ -26,7 +26,7 @@ subsection::Event definitions
 Slc registers two things for SLiCE patterns when SuperCollider starts, see link::#*installEvents:::
 
 definitionList::
-## parent event for code::\note:: || Run for each event before it is played. It selects the sound from code::\sound:: (a buffer, a SynthDef, a MIDI instrument or a CV instrument), sets the event type, maps modulators into every synth parameter, applies probability (code::\prob::, default 1), sets the output buses, group and waveshaper buffers, and subdivides the event.
+## parent event for code::\note:: || Run for each event before it is played. It selects the sound from code::\sound:: (a buffer, a SynthDef, a MIDI instrument or a CV instrument), sets the event type, maps modulators into every synth parameter, applies probability (code::\prob::, default 1), sets the output group, bus and waveshaper buffers, routes the effect sends of the pattern (see below), and subdivides the event.
 note::
 The parent event assumes the default code::\note:: event type and changes the type according to the code::\sound:: key. Thus, you should never set the code::\type:: in Slc patterns!
 ::
@@ -137,6 +137,17 @@ Slc(\roll,
 ).play;
 )
 ::
+
+subsection::Effect sends
+
+Effects added with SLiCE's code::addFx:: are used from a pattern with an event key that has the same name as the effect. The value is the send level, and it can be a link::Classes/SlcMod::. Each pattern has its own levels, so patterns that use the same effect don't affect each other:
+
+code::
+Slc(\a, \sound, \saw, \degree, Pseq([0, 2, 4], inf), \vrb, 0.4).play;
+Slc(\b, \sound, \sine, \degree, Pseq([0, -3], inf), \vrb, 0.0).play;
+::
+
+To tell the patterns apart, Slc adds code::\slcKey::, set to the key of the pattern, to every event it creates. The parent event passes it on to link::Classes/SlcSends::, which gives each pattern its own bus and send synths, and frees them once the pattern has been quiet for a while. Setting code::\slcKey:: yourself in the arguments makes several patterns share the same sends. Patterns that weren't created with Slc share one set of sends. See the link::Classes/SlcSends:: page for details, including how hardware instruments are handled.
 
 CLASSMETHODS::
 
