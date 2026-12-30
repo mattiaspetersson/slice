@@ -1,0 +1,27 @@
+TITLE:: SlcFx
+summary:: Lookup of the effects in SLiCE that are objects
+categories:: Libraries>SLiCE
+related:: Classes/SLiCE, Classes/SlcVSTFx, Classes/SlcExternalFx
+
+DESCRIPTION::
+Most effects in SLiCE are defined by a function that is given to code::addFx::. Two kinds are objects instead: link::Classes/SlcVSTFx:: (a VST effect) and link::Classes/SlcExternalFx:: (an effect connected to the audio interface). SlcFx finds them, so that SLiCE can treat them in the same way in code::addFx::, code::removeFx:: and when it restarts after Cmd-.
+
+Both kinds understand code::start(name, slc):: and code::free::, and code::free:: also removes the effect from SLiCE's code::fx:: dictionary. Normally there is no reason to use SlcFx yourself.
+
+CLASSMETHODS::
+
+METHOD:: at
+Get an effect object by the name it was added with.
+
+ARGUMENT:: name
+The name of the effect, a Symbol.
+
+returns:: An SlcVSTFx or an SlcExternalFx, or nil if the effect is an ordinary function, or does not exist.
+
+METHOD:: isFx
+Whether an object is one of the effect classes, as opposed to a function.
+
+ARGUMENT:: obj
+Any object.
+
+returns:: A Boolean.

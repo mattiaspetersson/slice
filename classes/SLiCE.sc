@@ -341,19 +341,9 @@ and the input channel index the synth is connected to.
 
 	}
 
-	/*addFx {|name, func|
-		{
-			SLiCE.buildFx(name, func);
-			server.sync;
-			currentlyLoadedSynthDefs.add(name);
-			fx[name] !? { |old| old.free };
-			fx[name] = Synth(name, [\in, SlcSends.effectBus(name).index, \out, masterBus], fxGroup);
-		}.fork;
-	}*/
-
 	addFx {|name, func|
-		SlcVSTFx.at(name) !? { |v| v.free };    // an old VST effect releases its plugin and fx[name]
-		if(func.isKindOf(SlcVSTFx)) {
+		SlcFx.at(name) !? { |v| v.free };    // an old VST effect releases its plugin and fx[name]
+		if(SlcFx.isFx(func)) {
 			fx[name] !? { |old| old.free };
 			func.start(name, this);
 		} {
@@ -367,17 +357,9 @@ and the input channel index the synth is connected to.
 		};
 	}
 
-	/*removeFx {|name|
-		fx[name].free;
-		fx.removeAt(name);
-		SlcSends.removeEffect(name);
-		currentlyLoadedSynthDefs.remove(name);
-		SynthDef.removeAt(name);
-	}*/
-
 	removeFx {|name|
-		if(SlcVSTFx.at(name).notNil) {
-			SlcVSTFx.at(name).free;             // also removes fx[name]
+		if(SlcFx.at(name).notNil) {
+			SlcFx.at(name).free;      // also removes fx[name]
 			SlcSends.removeEffect(name);
 		} {
 			fx[name].free;
@@ -402,12 +384,16 @@ and the input channel index the synth is connected to.
 
 		switch(type,
 			\midi, {  // msgArray: [ccNum, chan]
-				var func = MIDIFunc.cc({ |val| bus.set(val / 127) }, msgArray[0], msgArray[1]).permanent_(true);
+				var func = MIDIFunc.cc({ |val|
+					bus.set(val / 127) },
+				msgArray[0], msgArray[1]).permanent_(true);
 				freeInput = { func.free };
 			},
 			\osc, {   // msgArray: [path, inLo, inHi]
 				var lo = msgArray[1] ? 0, hi = msgArray[2] ? 1;
-				var func = OSCFunc({ |msg| bus.set(msg[1].linlin(lo, hi, 0, 1)) }, msgArray[0]).permanent_(true);
+				var func = OSCFunc({ |msg|
+					bus.set(msg[1].linlin(lo, hi, 0, 1)) },
+				msgArray[0]).permanent_(true);
 				freeInput = { func.free };
 			},
 			\cv, {    // msgArray: [soundcardInput, inLo, inHi]
@@ -442,6 +428,10 @@ and the input channel index the synth is connected to.
 
 	vstFx { |name|
 		^SlcVSTFx.at(name)
+	}
+
+	extFx { |name|
+		^SlcExternalFx.at(name)
 	}
 
 	listSounds {
@@ -532,8 +522,8 @@ and the input channel index the synth is connected to.
 			);
 
 			fx.keys.do { |name|
-				if(SlcVSTFx.at(name).notNil) {
-					SlcVSTFx.at(name).start(name, this);   // reopens the plugin
+				if(SlcFx.at(name).notNil) {
+					SlcFx.at(name).start(name, this);   // reopens the plugin
 				} {
 					fx[name] = Synth(name, [\in, SlcSends.effectBus(name), \out, masterBus], fxGroup);
 				};

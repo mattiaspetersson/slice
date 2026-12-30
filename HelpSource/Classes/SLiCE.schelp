@@ -1,7 +1,7 @@
 TITLE:: SLiCE
 summary:: Simple Live Coding Environment
 categories:: Live Coding, Patterns
-related:: Classes/Event, Classes/Pattern, Classes/Pbind, Classes/Pdef
+related:: Classes/Event, Classes/Pattern, Classes/Pbind, Classes/Pdef, Classes/Slc, Classes/SlcMod, Classes/SlcSends, Classes/SlcFx, Classes/SlcExternalFx, Classes/SlcVSTPlugin, Classes/SlcVSTi, Classes/SlcVSTFx
 
 DESCRIPTION::
 SLiCE is a Simplified Live Coding Environment, that provides a framework for pattern interaction by adding useful default values and a streamlined link::Classes/SynthDef:: factory. It adds default values to link::Classes/Event::'s \note type; i.e., do not change the \type in the patterns you write within SLiCE.
@@ -94,7 +94,7 @@ list::
 ::
 
 argument:: sound
-The sound can be a path to a single soundfile, a path to a folder of soundfiles, an ugenGraphFunc to be wrapped into the main link::Classes/SynthDef::, a link::Classes/CVSynth::,  or a link::Classes/MIDIEndPoint::.
+The sound can be a path to a single soundfile, a path to a folder of soundfiles, an ugenGraphFunc to be wrapped into the main link::Classes/SynthDef::, a link::Classes/CVSynth::, a link::Classes/SlcVSTi::, or a link::Classes/MIDIEndPoint::.
 argument:: format
 Mono or stereo sound source.
 argument:: hwInput
@@ -159,8 +159,25 @@ list::
 ::
 
 
+
+
+ARGUMENT:: name
+The name of the effect, a Symbol.
+
+ARGUMENT:: func
+One of
+list::
+## A function that gets the signal of the effect bus as its first argument and returns the output. Other arguments become controls of the effect.
+## A link::Classes/SlcVSTFx::, which uses a VST effect.
+## A link::Classes/SlcExternalFx::, which uses an effect that is connected to the audio interface.
+::
+
+
+
+
+
 METHOD:: addFx
-Define auxiliary send effects to be sent to from running patterns.
+Add an effect. It is used from patterns with an event key that has the name of the effect, which sets the send level.
 
 ARGUMENT:: name
 A symbol naming the effect. After definition, this name will be available as a pattern key, controlling the effect send level.
@@ -173,7 +190,12 @@ list::
 ::
 
 ARGUMENT:: func
-A function to be wrapped into a link::Classes/SynthDef::. The function must have input as an argument. Other parameters should be defined with default values, using link::Classes/NamedControl:: syntax, and those will also be immideately available for pattern control.
+One of
+list::
+## A function that gets the signal of the effect bus as its first argument and returns the output. Other arguments become controls of the effect.
+## A link::Classes/SlcVSTFx::, which uses a VST effect.
+## A link::Classes/SlcExternalFx::, which uses an effect that is connected to the audio interface.
+::
 
 SUBSECTION:: Discussion
 
@@ -268,6 +290,31 @@ code::
 
 METHOD:: bpm
 Set the tempo in BPM.
+
+METHOD:: vsti
+Get the link::Classes/SlcVSTi:: of a VST instrument that was added with code::addSound::.
+
+ARGUMENT:: name
+The name of the instrument.
+
+returns:: An SlcVSTi, or nil.
+
+METHOD:: vstFx
+Get the link::Classes/SlcVSTFx:: of a VST effect that was added with code::addFx::.
+
+ARGUMENT:: name
+The name of the effect.
+
+returns:: An SlcVSTFx, or nil.
+
+METHOD:: extFx
+Get the link::Classes/SlcExternalFx:: of an external effect that was added with code::addFx::.
+
+ARGUMENT:: name
+The name of the effect.
+
+returns:: An SlcExternalFx, or nil.
+
 
 METHOD:: listSounds
 Lists the currently loaded sounds by name.

@@ -1,7 +1,7 @@
 TITLE:: Slc
 summary:: Pattern definitions for SLiCE event types, with manual triggering, and subdivision.
 categories:: Libraries>SLiCE
-related:: Classes/Pdef, Classes/Pbind, Classes/Event, Classes/SlcMod, Classes/SlcSends, Classes/SlcVSTi, Classes/SlcVSTFx
+related:: Classes/Pdef, Classes/Pbind, Classes/Event, Classes/SlcMod, Classes/SlcSends, Classes/SlcVSTi, Classes/SlcVSTFx, Classes/SlcExternalFx
 
 DESCRIPTION::
 Slc defines event patterns for SLiCE. code::Slc(key, ...)::  takes the arguments of a link::Classes/Pbind:: and returns a link::Classes/Pdef:: stored under code::key::, so it can be played, stopped and replaced like any Pdef. Beyond that it adds:

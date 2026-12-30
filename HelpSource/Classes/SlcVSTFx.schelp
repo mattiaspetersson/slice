@@ -1,7 +1,7 @@
 TITLE:: SlcVSTFx
 summary:: A VST effect for SLiCE
 categories:: Libraries>SLiCE
-related:: Classes/SLiCE, Classes/Slc, Classes/SlcMod, Classes/SlcSends, Classes/SlcVSTi, Classes/SlcVSTPlugin, Classes/VSTPlugin, Classes/VSTPluginController
+related:: Classes/SLiCE, Classes/Slc, Classes/SlcMod, Classes/SlcSends, Classes/SlcVSTi, Classes/SlcVSTPlugin, Classes/SlcExternalFx, Classes/VSTPlugin, Classes/VSTPluginController
 
 DESCRIPTION::
 SlcVSTFx lets SLiCE use a VST effect, using the VSTPlugin extension (https://github.com/Spacechild1/vstplugin). It is added with SLiCE's code::addFx::, in place of an effect function:

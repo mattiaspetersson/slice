@@ -1,0 +1,179 @@
+TITLE:: SlcExternalFx
+summary:: An external (hardware) effect for SLiCE
+categories:: Libraries>SLiCE
+related:: Classes/SLiCE, Classes/Slc, Classes/SlcSends, Classes/SlcFx, Classes/SlcVSTFx
+
+DESCRIPTION::
+SlcExternalFx makes an effect box or pedal that is connected to the audio interface part of SLiCE's effect system. The signal of the effect bus is sent to outputs of the interface, and what comes back on inputs of the interface is played into the master, like the output of any other effect. It is added with SLiCE's code::addFx::, in place of an effect function:
+
+code::
+l.addFx(\m7, SlcExternalFx(outputs: [2, 3], inputs: [2, 3]));
+::
+
+It is then used from patterns as other effects are, with an event key that has the name of the effect as the send level. The send levels of link::Classes/SlcSends:: work in the same way:
+
+code::
+Slc(\p, \sound, \saw, \degree, Pseq([0, 2, 4], inf), \m7, 0.4).play;
+::
+
+The effect is reached with code::l.extFx(name):: (the same as code::SlcExternalFx.at(name)::). It is removed with code::l.removeFx(name)::. Adding an effect under a name that is already used replaces the old one. After Cmd-. it is restarted with the other effects.
+
+subsection::Channels
+
+Channels are counted from 0, like the buses of SuperCollider, so code::[2, 3]:: are the physical channels 3 and 4 of the interface. If you prefer to count from 1, as most interfaces do, use code::base: 1:: and give the numbers printed on the interface.
+
+One or two channels can be used for the outputs and for the inputs. With two channels the effect is stereo. With one channel it is mono: the stereo signal is summed (and halved) for the send, and the return is played on both sides.
+
+note::
+The server must have been booted with at least as many output and input channels as are used (code::s.options.numOutputBusChannels:: and code::s.options.numInputBusChannels::), otherwise the signal never leaves the server or the return is silent.
+::
+
+subsection::Latency
+
+The signal that returns from the effect is later than the dry sounds, by the delay of the audio interface and of the effect itself. For effects where timing is not critical, such as reverbs, this does not matter. For effects that are mixed in parallel with the dry sound, such as filters and choruses, a percussive sound can be heard as two separate attacks.
+
+code::measure:: finds the round trip latency. A click is sent out to the outputs, and the time until it arrives on the first input is measured, three times, and the median is used:
+
+code::
+SlcExternalFx.at(\m7).measure;
+// posts, for example: round trip latency: 13.2 ms (634 samples, ...)
+::
+
+Before measuring, stop the patterns and turn down what is connected, since a short click is sent. The effect should pass the signal, so set it to bypass or let some dry signal through, preferably with the program that is going to be used, since some effects have a different latency in each program. Choose a setting without a long pre-delay. The line that is posted after the measurement says how much later the click reached its peak than it was first seen. A large number means that the effect smears the click, so that it is better to fine tune by ear with code::nudge::.
+
+The value is used straight away. To keep it, give it when the effect is added. With code::compensate:: set to true, the dry sound is delayed by the same time, so that the dry sound and the effect line up:
+
+code::
+l.addFx(\m7, SlcExternalFx(outputs: [2, 3], inputs: [2, 3], latency: 0.0132, compensate: true));
+::
+
+note::
+Compensation delays everything that does not come from an external effect, including the other effects, by the longest latency of all compensated effects. Effects with a shorter latency are delayed to line up as well. It adds that much latency to everything you play, so use it only for effects where alignment matters. Without it nothing is delayed.
+::
+
+CLASSMETHODS::
+
+METHOD:: new
+Create an effect.
+
+ARGUMENT:: outputs
+The channels of the interface the signal is sent to, one or two numbers in an array. Default code::[0, 1]::.
+
+ARGUMENT:: inputs
+The channels of the interface the return is read from, one or two numbers in an array. Default code::[0, 1]::.
+
+ARGUMENT:: latency
+The round trip latency in seconds, as measured by code::measure::. Default 0.
+
+ARGUMENT:: compensate
+If true, the dry signal is delayed by the latency. Default false.
+
+ARGUMENT:: gain
+The level of the return. Default 1.
+
+ARGUMENT:: base
+The number of the first channel of the interface. Use 1 to count the channels from 1. Default 0.
+
+METHOD:: at
+Get an effect by the name it was added with.
+
+ARGUMENT:: name
+The name of the effect, a Symbol.
+
+returns:: An SlcExternalFx, or nil.
+
+METHOD:: buildSynthDefs
+Builds the synth definition that delays the dry signal. Called when an effect is started.
+
+METHOD:: maxDelay
+The largest latency that can be compensated, in seconds (0.5).
+
+METHOD:: dryDelay
+The synth that delays the dry signal, or nil when no effect is compensated.
+
+INSTANCEMETHODS::
+
+METHOD:: start
+Creates the synths of the effect. Called by SLiCE when the effect is added, and again after Cmd-.
+
+ARGUMENT:: name
+The name of the effect in SLiCE.
+
+ARGUMENT:: slc
+The SLiCE instance.
+
+METHOD:: free
+Frees the synths and removes the effect from SLiCE.
+
+METHOD:: measure
+Measures the round trip latency and uses it as code::latency::. See above. The measurement takes a few seconds, and the result is also posted.
+
+ARGUMENT:: repeats
+The number of measurements. The median is used. Default 3.
+
+ARGUMENT:: amp
+The level of the click. Default 0.3.
+
+ARGUMENT:: threshold
+The click is considered to have arrived when it passes this fraction of its peak level. A lower value gives a shorter time. Default 0.3.
+
+ARGUMENT:: action
+An optional function that is called with the result in seconds.
+
+METHOD:: nudge
+Changes the latency, to fine tune it by ear. A positive value delays the dry sound more.
+
+ARGUMENT:: ms
+The change in milliseconds.
+
+code::
+SlcExternalFx.at(\m7).nudge(2);
+::
+
+METHOD:: latency
+The round trip latency in seconds. Can be set, which takes effect immediately.
+
+METHOD:: compensate
+Whether the dry signal is delayed to line up with the effect. Can be set.
+
+METHOD:: gain
+The level of the return. Can be set.
+
+METHOD:: outputs
+The channels the signal is sent to, counted from 0.
+
+METHOD:: inputs
+The channels the return is read from, counted from 0.
+
+METHOD:: sendSynth
+The synth that sends the signal to the interface.
+
+METHOD:: returnSynth
+The synth that reads the return and plays it into the master.
+
+EXAMPLES::
+
+code::
+l = SLiCE(); // start SLiCE
+
+// an effect on the outputs and inputs 3 and 4 of the interface
+l.addFx(\m7, SlcExternalFx(outputs: [3, 4], inputs: [3, 4], base: 1));
+
+// stop other patterns and turn down the monitoring, then measure
+l.extFx(\m7).measure;
+
+l.extFx(\m7).compensate = true;   // line up the dry sound with the effect
+l.extFx(\m7).nudge(-1);           // fine tune by ear
+
+(
+Slc(\p,
+	\sound, \saw,
+	\degree, Pseq([0, 2, 4, 7], inf),
+	\dur, 0.25,
+	\legato, 0.1,
+	\m7, 0.5
+).play;
+)
+
+l.removeFx(\m7);
+::
