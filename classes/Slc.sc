@@ -28,6 +28,23 @@ before a manual event is due is kept for it, which is also what lets the first
 event of a pattern play when the trigger arrives at the very moment it starts.
 Slc.stop and a handle's stop and clear empty the queue.
 
+Values can be sent along with a trigger. They replace the keys of the event
+that the trigger lets through, so a pattern can be played from outside:
+
+  Slc(\a, \manual, true, \dur, 0.25).play;
+  MIDIdef.noteOn(\step, { |val, num| Slc(\a).next((note: num, amp: val / 127)) });
+
+If more triggers than Slc.maxPending are waiting, the oldest are dropped, so
+that the values that are used are the latest ones.
+
+Values that are sent together, such as the notes of a chord, can be collected
+into one event. Set Slc.gather to the time in seconds that is allowed between
+them, for example 0.01. The first trigger then waits that long, and the values
+of all triggers that came in during that time are merged: note: 60, note: 64
+and note: 67 become note: [60, 64, 67], and the other keys likewise. Slc.maxPending
+must be at least the size of the biggest chord. With the default 0 each
+trigger lets one event through.
+
 Events:
 Slc also defines the \bendMidi event type and the parent event for \note
 (see installEvents). They are installed at startup, and can be reinstalled
@@ -38,7 +55,8 @@ SLiCE.instance when an event is played.
 Slc {
 	classvar <>pollDur = 0.015625; // beats between checks for a trigger (1/64)
 	classvar <>maxPending = 1;     // most triggers that can be waiting
-	classvar <pending;             // key -> number of unused triggers
+	classvar <>gather = 0;         // seconds to collect values that are sent together (0: off)
+	classvar <pending;             // key -> List with an entry [values or nil, time] for each unused trigger
 
 	var <key;
 
@@ -70,8 +88,8 @@ Slc {
 		pending.clear;
 	}
 
-	*next { |key, n = 1|
-		^this.new(key).next(n)
+	*next { |key, n = 1, values|
+		^this.new(key).next(n, values)
 	}
 
 	// holds back events with \manual, true until a trigger arrives
@@ -83,10 +101,40 @@ Slc {
 
 			while { ev.notNil } {
 				if(ev[\manual] == true) {
-					while { (pending[key] ? 0) <= 0 } {
-						inval = Event.silent(pollDur).yield;
+					var waiting = true, queue, age, first, group;
+
+					while { waiting } {
+						queue = pending[key];
+						case
+						{ queue.isNil or: { queue.isEmpty } } {
+							inval = Event.silent(pollDur).yield;
+						}
+						{
+							// values that came in together are collected for a short time
+							age = SystemClock.seconds - queue[0][1];
+							gather > 0 and: { queue[0][0].notNil } and: { age < gather }
+						} {
+							inval = Event.silent(
+								(gather - age) * (thisThread.clock.tryPerform(\tempo) ? 1)
+							).yield;
+						}
+						{ waiting = false };
 					};
-					pending[key] = pending[key] - 1;
+
+					first = queue.removeAt(0);
+					group = [first[0]];
+					if(gather > 0 and: { first[0].notNil }) {
+						while {
+							queue.notEmpty
+							and: { queue[0][0].notNil }
+							and: { (queue[0][1] - first[1]) <= gather }
+						} {
+							group = group.add(queue.removeAt(0)[0]);
+						};
+					};
+
+					// values that were sent with the trigger replace those of the event
+					first[0] !? { ev.putAll(this.prMerge(group)) };
 				};
 
 				// read mod values now, after any wait
@@ -105,6 +153,22 @@ Slc {
 				ev = nxt;
 			};
 		}
+	}
+
+	// the values of triggers that were sent together: a key that has the same value
+	// in all of them keeps it, otherwise the values are collected in an array,
+	// so that note: 60, note: 64 and note: 67 become the chord note: [60, 64, 67]
+	*prMerge { |list|
+		var keys = Set.new, result = ();
+
+		if(list.size == 1) { ^list[0] };
+
+		list.do { |v| v.keysDo { |k| keys.add(k) } };
+		keys.do { |k|
+			var vals = list.collect { |v| v[k] }.select { |x| x.notNil }.flat;
+			result[k] = if(vals.every { |x| x == vals[0] }) { vals[0] } { vals };
+		};
+		^result
 	}
 
 	// ---------- events ----------
@@ -402,9 +466,26 @@ Slc {
 
 	// ---------- handle ----------
 
-	// allow n more manual events to play, up to maxPending in total
-	next { |n = 1|
-		pending[key] = ((pending[key] ? 0) + n).min(maxPending);
+	// allow n more manual events to play, up to maxPending in total.
+	// An Event of values can be given, which replaces the keys of the event that
+	// the trigger lets through: Slc(\a).next((note: 60, amp: 0.5)).
+	// If more triggers are waiting than maxPending allows, the oldest are dropped.
+	next { |n = 1, values|
+		var queue;
+
+		if(n.isKindOf(Event)) {
+			values = n;
+			n = 1;
+		};
+
+		queue = pending[key];
+		if(queue.isNil) {
+			queue = List.new;
+			pending[key] = queue;
+		};
+
+		n.do { queue.add([values, SystemClock.seconds]) };
+		while { queue.size > maxPending } { queue.removeAt(0) };
 	}
 
 	isPlaying {
@@ -413,7 +494,7 @@ Slc {
 
 	// discard triggers that have not been used yet
 	clear {
-		pending[key] = 0;
+		pending.removeAt(key);
 	}
 
 	pdef { ^Pdef(key) }

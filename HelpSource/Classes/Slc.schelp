@@ -77,6 +77,36 @@ code::
 MIDIdef.noteOn(\step, { Slc(\a).next }, 36);
 ::
 
+subsection::Sending values with a trigger
+
+An Event can be given to code::next::. Its keys replace those of the event that the trigger lets through, so a pattern can be played from outside, for example from a MIDI controller:
+
+code::
+(
+Slc(\a,
+	\sound, \sine,
+	\manual, true,
+	\dur, 0.25,
+	\legato, 0.5
+).play;
+
+MIDIdef.noteOn(\step, { |val, num| Slc(\a).next((note: num - 60, amp: val / 127)) });
+)
+::
+
+The values are used by the next event that waits for a trigger, and by no other. To play chords, set link::#*gather:: (see below), so that the notes that are sent together end up in one event. Since a pattern can only play one event at a time, it is the latest values that count when more triggers are waiting than link::#*maxPending:: allows: the oldest are dropped. Keys in the event that the Event does not mention are left as the pattern defines them. Modulators (link::Classes/SlcMod::) can be used in the values as well.
+
+subsection::Chords
+
+Each trigger lets one event through, so the notes of a chord that is played on a keyboard would end up in separate events, a very short time apart. To get them into one event, set link::#*gather:: to the time that is allowed between the notes of a chord, and link::#*maxPending:: to at least the number of notes:
+
+code::
+Slc.maxPending = 16;
+Slc.gather = 0.01;   // seconds
+::
+
+The first trigger then waits that long, and the values of all triggers that arrive during that time are merged. A key that has different values becomes an array, so that code::(note: 0):: and code::(note: 4):: and code::(note: 7):: give code::note: [0, 4, 7]::. A key that has the same value in all of them, such as code::\sustain::, keeps it. Every note of a chord is thus delayed by the gather time, so use the shortest time that gathers your chords. Triggers without values are not merged: each of them lets one event through as usual.
+
 subsection::Timing
 
 Waiting works by yielding short rests until a trigger has arrived, so a trigger is acted on within link::#*pollDur:: beats. Use a power of two fraction of a beat (the default is 1/64) so that the checks line up with the beat grid.
@@ -203,6 +233,9 @@ The pattern to trigger.
 ARGUMENT:: n
 The number of triggers. Default 1.
 
+ARGUMENT:: values
+An optional Event with values that replace the keys of the event that is let through, see above.
+
 METHOD:: stop
 Stop all patterns and discard all waiting triggers.
 
@@ -210,10 +243,13 @@ METHOD:: pollDur
 The number of beats between checks for a trigger, for events that wait. A power of two fraction of a beat keeps the checks on the beat grid. Default 1/64.
 
 METHOD:: maxPending
-The largest number of triggers that can be kept waiting for a pattern. Triggers beyond it are dropped. Default 1. Raise it if you want code::next(3):: to let three events through.
+The largest number of triggers that can be kept waiting for a pattern. When there are more, the oldest are dropped. Default 1. Raise it if you want code::next(3):: to let three events through.
+
+METHOD:: gather
+The time in seconds that values sent with triggers are collected into one event, for chords. Default 0, which means that each trigger lets one event through. See above.
 
 METHOD:: pending
-A dictionary of the number of unused triggers for each pattern. Useful for debugging.
+A dictionary of the unused triggers for each pattern. Each is a List with an entry for every waiting trigger, which is an array of the Event of values that was sent with it (or nil) and the time it was sent. Useful for debugging.
 
 code::
 Slc.pending.postln;
@@ -236,10 +272,17 @@ METHOD:: key
 The name of the pattern the handle refers to.
 
 METHOD:: next
-Allow a number of manual events to play, up to link::#*maxPending:: in total.
+Allow a number of manual events to play, up to link::#*maxPending:: in total. An Event of values can be given instead of the number, or after it, see above.
 
 ARGUMENT:: n
-The number of triggers. Default 1.
+The number of triggers. Default 1. If an Event is given here, it is used as code::values:: for one trigger.
+
+ARGUMENT:: values
+An optional Event with values that replace the keys of the event that is let through.
+
+code::
+Slc(\a).next((note: 7, amp: 0.3));
+::
 
 METHOD:: clear
 Discard triggers that haven't been used yet.
