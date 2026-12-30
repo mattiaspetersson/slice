@@ -8,11 +8,12 @@ A generalized modulation system, independent of the events produced by the patte
 ## Installation
 1. Install [SuperCollider](https://supercollider.github.io/)
 2. Install [SC3Plugins](https://supercollider.github.io/sc3-plugins/)
-3. Clone or download this repository and place it into the Extensions folder of your application support directory. Run the following line in SuperCollider to open the folder:
+3. Install [VSTPlugin](https://git.iem.at/pd/vstplugin/-/releases)
+4. Clone or download this repository and place it into the Extensions folder of your application support directory. Run the following line in SuperCollider to open the folder:
 
     ```Platform.userAppSupportDir.openOS;```
 
-4. Recompile SuperCollider's class library. (Language->Recompile class library)
+5. Recompile SuperCollider's class library. (Language->Recompile class library)
 
 Or:
 Install using the Quarks system by running this line in SuperCollider:
