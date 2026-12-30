@@ -42,8 +42,6 @@ SlcMod {
 			\dur -> 0.5,
 			\delta -> 0.5,
 			\stretch -> 1,
-			\div -> 1,
-			\prob -> 1.0,
 			\legato -> 0.8,
 			\degree -> 0,
 			\note -> 0,
@@ -135,6 +133,8 @@ SlcMod {
 		if(running.not) { ^this };
 		running = false;
 		ready = false;
+		// lets dependants, such as VST instruments, let go of the bus
+		this.changed(\stop);
 		OSCdef(oscKey).free;
 		reader !? { reader.free };
 		reader = nil;
@@ -215,7 +215,7 @@ SlcMod {
 	//   Pcollect({ |ev| SlcMod.resolve(ev) }, pattern)
 	//   pattern.collect { |ev| SlcMod.resolve(ev) }
 	// hold = seconds a mod stays alive after the last event that used it
-	*resolve { |event, hold = 16|
+	*resolve { |event, hold = 4|
 		langParams.keysValuesDo { |param, default|
 			var v = event[param];
 			if(v.isKindOf(SlcMod)) {

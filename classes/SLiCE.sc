@@ -67,6 +67,7 @@ SLiCE {
 
 			SlcMod.buildSynthDefs;
 			SlcSends.buildSynthDefs;
+			SlcVSTi.buildSynthDefs;
 
 			server.sync;
 
@@ -361,6 +362,14 @@ SLiCE {
 				};*/
 			},
 
+			SlcVSTi, {
+				midiInstruments[name] !? { |old|
+					if(old[\vstInstrument].notNil) { old[\vstInstrument].free } { old[\hwInputSynth] !? { |s| s.free } };
+				};
+				midiInstruments[name] = (vstInstrument: sound, controllers: (), format: \stereo);
+				sound.start(name, this);
+			},
+
 			{
 				"Sound must be either
 • a valid path to a soundfile,
@@ -371,7 +380,8 @@ SinOscFB.ar(freq, \\fb.kr(0), 0.2);
 };
 • a MIDIEndPoint representing a hardware synth, \stereo or \mono,
 and the input channel index the synth is connected to.
-• a CVSynth".postln;
+• a CVSynth
+• a SclVSTInstrument".postln;
 			};
 		);
 	}
@@ -447,6 +457,8 @@ and the input channel index the synth is connected to.
 		};
 	}
 
+	vst { |name| ^midiInstruments[name][\vstInstrument] }
+
 	listSounds {
 		buffers.keysDo{|name|
 			usedNames.add(name);
@@ -489,30 +501,30 @@ and the input channel index the synth is connected to.
 		^usedNames;
 	}
 
-	/*master {|par, val|
-		server.bind{masterSynth.set(par, val)};
-	}*/
-
 	master {|par, val|
 		masterParams[par] = val;
 		server.bind{masterSynth.set(par, val)};
 	}
 
 	prStartHwInput { |name, inst|
-		if(inst[\hwInput].isInteger) {
-			inst[\hwInputSynth] = Synth(
-				if(inst[\format] == \mono) { \hwInputMono } { \hwInputStereo },
-				[
-					\hwInBus, inst[\hwInput],
-					//\fxOut, SlcSends.instrumentBus(name),
-					\fxOut, SlcSends.instrumentBus(name).index,
-					\out, masterBus,
-					\reverbOut, reverbBus,
-					\amp, 1.0,
-					\done, 0
-				],
-				synthGroup
-			);
+		if(inst[\vstInstrument].notNil) {
+			inst[\vstInstrument].start(name, this)
+		} {
+			if(inst[\hwInput].isInteger) {
+				inst[\hwInputSynth] = Synth(
+					if(inst[\format] == \mono) { \hwInputMono } { \hwInputStereo },
+					[
+						\hwInBus, inst[\hwInput],
+						//\fxOut, SlcSends.instrumentBus(name),
+						\fxOut, SlcSends.instrumentBus(name).index,
+						\out, masterBus,
+						\reverbOut, reverbBus,
+						\amp, 1.0,
+						\done, 0
+					],
+					synthGroup
+				);
+			};
 		};
 	}
 
@@ -648,7 +660,7 @@ and the input channel index the synth is connected to.
 				}, \stereo
 			],
 
-			\hwInputStereo: [
+			hwInputStereo: [
 				{|freq, gate, atk, rel, buf, loop|
 					var sig, in = \hwInBus.kr(0);
 					sig = SoundIn.ar([in, in+1]);
@@ -656,13 +668,19 @@ and the input channel index the synth is connected to.
 				}, \stereo
 			],
 
-			\hwInputMono: [
+			hwInputMono: [
 				{|freq, gate, atk, rel, buf, loop|
 					var sig, in = \hwInBus.kr(0);
 					sig = SoundIn.ar([in]);
 					sig = FreqShift.ar(sig, freq.clip(0.0, 20000.0));
 				}, \mono
-			]
+			],
+
+			/*vsti: [
+				{|freq, gate, atk, rel, buf, loop|
+					VSTPlugin.ar(nil, 2);
+				}, \stereo
+			],*/
 		);
 	}
 

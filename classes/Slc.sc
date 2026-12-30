@@ -45,6 +45,12 @@ Slc {
 	*initClass {
 		pending = IdentityDictionary.new;
 		StartUp.add { this.installEvents };
+		CmdPeriod.add(this);
+	}
+
+	// Cmd-. stops all patterns, so waiting triggers are out of date
+	*cmdPeriod {
+		pending.clear;
 	}
 
 	*new { |key ...args|
@@ -115,17 +121,24 @@ Slc {
 		// a MIDI event type that can play microtonally using pitch bend
 		Event.addEventType(\bendMidi, {
 			var slc = SLiCE.instance;
-			var freqs, amps, sustains, numVoices, channels, range, tail;
+			var freqs, amps, sustains, numVoices, channels, range, tail, noBend;
+			var inst = slc.midiInstruments[~sound];
+			var vst = inst !? { inst[\vstInstrument] }; // an SlcVSTi, if it is one
 			SlcMod.sync(currentEnvironment);
 
-			if(currentEnvironment.isRest.not) {
+			if(currentEnvironment.isRest.not and: { vst.isNil or: { vst.ready } }) {
 				freqs = ~detunedFreq.value.asArray; // includes scale, tuning, root etc.
 				amps = ~amp.value.asArray;
 				sustains = ~sustain.value.asArray;
+				range = ~bendRange ? 1; // semitones; MUST match the synth. 0 turns pitch bend off
+				noBend = range == 0;
 				numVoices = ~numVoices ? 1; // the number of channels should correspond to the number of voices
-				channels = Array.series(numVoices);
-				range = ~bendRange ? 1; // semitones; MUST match the synth
+				// without pitch bend there is no reason to spread the voices over channels
+				channels = if(noBend) { [~chan ? 0] } { Array.series(numVoices) };
 				tail = ~tail ? 0.5; // release time in seconds
+
+				// plugin parameters in the event are set before the notes are played
+				vst !? { vst.setFromEvent(currentEnvironment) };
 
 				currentEnvironment[\channels] = channels;
 				currentEnvironment[\bendRange] = range;
@@ -134,20 +147,23 @@ Slc {
 					var common;
 					var exact = freq.cpsmidi;
 					var note = exact.round.asInteger;
-					var bend = ((exact - note) / range * 8192 + 8192).round.asInteger.clip(0, 16383);
+					var bend = if(noBend) { 8192 } { ((exact - note) / range * 8192 + 8192).round.asInteger.clip(0, 16383) };
 					var sus = sustains.wrapAt(i);
 					// pick the channel that has been free longest (or will be free first)
 					var chan = channels.minItem { |c| slc.busyUntil[c] };
 
 					common = (
-						type: \midi, midiout: slc.midiInstruments[~sound][\midiOut], chan: chan,
+						type: if(vst.notNil) { \vst_midi } { \midi },
+						midiout: inst[\midiOut],
+						vst: vst !? { vst.controller },
+						chan: chan,
 						lag: ~lag + (i * ~strum), timingOffset: ~timingOffset
 					);
 
 					slc.busyUntil[chan] = thisThread.seconds
 					+ (sus / thisThread.clock.tempo) + tail;
 
-					common.copy.putAll((midicmd: \bend, val: bend)).play;
+					if(noBend.not) { common.copy.putAll((midicmd: \bend, val: bend)).play };
 
 					common.copy.putAll((
 						midicmd: \noteOn,
@@ -399,7 +415,14 @@ Slc {
 
 	pdef { ^Pdef(key) }
 
-	play { |...args| ^this.pdef.play(*args) }
+	// VST instruments are told to send their preset and parameters again, so
+	// that starting a pattern restores its sound after manual changes in the editor
+	play { |...args|
+		SLiCE.instance !? { |slc|
+			slc.midiInstruments.do { |inst| inst[\vstInstrument] !? { |v| v.resync } };
+		};
+		^this.pdef.play(*args)
+	}
 
 	stop {
 		this.clear;
