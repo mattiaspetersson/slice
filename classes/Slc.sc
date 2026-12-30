@@ -123,7 +123,7 @@ Slc {
 			var slc = SLiCE.instance;
 			var freqs, amps, sustains, numVoices, channels, range, tail, noBend;
 			var inst = slc.midiInstruments[~sound];
-			var vst = inst !? { inst[\vstInstrument] }; // an SlcVSTi, if it is one
+			var vst = inst !? { inst[\vstInstrument] }; // an SlcVSTInstrument, if it is one
 			SlcMod.sync(currentEnvironment);
 
 			if(currentEnvironment.isRest.not and: { vst.isNil or: { vst.ready } }) {
@@ -350,6 +350,9 @@ Slc {
 						};
 					};
 
+					// parameters of VST effects (keys like \roomMix, see SlcVSTFx)
+					if(~type != \rest) { SlcVSTFx.setFromEvent(currentEnvironment) };
+
 					if(~type == \midi or: { ~type == \bendMidi }) {
 						~amp = (~amp.value * (~midiAmpScale ? 2.0)).clip(0, 1);
 					};
@@ -420,6 +423,7 @@ Slc {
 	play { |...args|
 		SLiCE.instance !? { |slc|
 			slc.midiInstruments.do { |inst| inst[\vstInstrument] !? { |v| v.resync } };
+			SlcVSTFx.resyncAll;
 		};
 		^this.pdef.play(*args)
 	}

@@ -1,7 +1,7 @@
 TITLE:: SlcVSTi
 summary:: A VST instrument for SLiCE
 categories:: Libraries>SLiCE
-related:: Classes/SLiCE, Classes/Slc, Classes/SlcMod, Classes/SlcSends, Classes/VSTPlugin, Classes/VSTPluginController
+related:: Classes/SLiCE, Classes/Slc, Classes/SlcMod, Classes/SlcSends, Classes/SlcVSTFx, Classes/SlcVSTPlugin, Classes/VSTPlugin, Classes/VSTPluginController
 
 DESCRIPTION::
 SlcVSTi lets SLiCE play a VST instrument, using the VSTPlugin extension (https://github.com/Spacechild1/vstplugin). It is added like any other sound:
@@ -11,7 +11,7 @@ l.addSound(\polysix, SlcVSTi("Polysix"));
 ::
 
 note::
-VSTPlugin must be installed, otherwise the class does not compile. The plugin is looked up by name, so it has to be found by the plugin search. This happens automatically the first time it is used.
+VSTPlugin must be installed, otherwise the class does not compile. The plugin is looked up by name, so it has to be found by the plugin search. This happens automatically the first time it is used. If several plugins are added at once, the searches queue up.
 ::
 
 The plugin runs in a synth that is built from the same wrapper as the other SLiCE sounds, so the filter, delay, saturation, waveshaper and the effect sends (see link::Classes/SlcSends::) work as they do for regular synths and hardware inputs. A VST instrument is registered as a MIDI instrument in SLiCE. Notes are played with the code::\bendMidi:: event type, so they follow the same rules as hardware MIDI instruments: code::\numVoices:: sets how many channels are used, and code::\bendRange:: gives the pitch bend range in semitones, which must match the plugin.
@@ -20,6 +20,18 @@ note::
 Not all plugins handle pitch bend or receive on separate MIDI channels, and some have their own microtonal features. For those, set code::\bendRange, 0::. No pitch bend is sent, all voices play on one channel (code::\chan::, default 0), and notes are rounded to the nearest semitone.
 ::
 
+The plugin opens in the background. Calls like code::loadPreset::, code::editor:: and code::gui:: that are made before it is ready are remembered and carried out when it is, so they can be written right after code::addSound::. Notes are ignored until the plugin is ready.
+
+code::
+(
+l.addSound(\mp, SlcVSTi("MonoPoly"));
+l.vsti(\mp).loadPreset(\slowChords);
+l.vsti(\mp).editor;
+)
+::
+
+Most of the methods are shared with link::Classes/SlcVSTFx:: and are described on the link::Classes/SlcVSTPlugin:: page. The instrument is reached with code::l.vsti(name):: (see code::SLiCE::).
+
 code::
 (
 Slc(\p,
@@ -27,7 +39,7 @@ Slc(\p,
 	\degree, Pseq([0, 2, 4, 7], inf),
 	\dur, 0.25,
 	\vcfCutoff, Pwhite(0.2, 0.9),
-	\egRelease, SlcMod(\knob1, {|val| val.range(0.1, 0.8)})
+	\egRelease, SlcMod(\knob1, {|val| val.range(0.1, 0.8)}),
 	\vrb, 0.3
 ).play;
 )
@@ -36,6 +48,14 @@ Slc(\p,
 subsection::Parameters
 
 Every parameter of the plugin becomes a key that can be used in an code::Slc:: pattern. The key is the parameter name in camel case, so "VCF Cutoff" becomes code::\vcfCutoff::. If a key is already used by SLiCE or by the event system (for example code::\pan::, code::\tempo:: or an effect name) it gets a code::vst:: prefix, so "Pan" becomes code::\vstPan::. Parameters without a name become code::\param18::, and if two parameters would get the same key, the index is added to the end. Use code::printParams:: to see the keys.
+
+The quickest way to find the key for a control is to move it in the plugin editor. The key and the new value are posted in a form that can be pasted into a pattern:
+
+code::
+\vcfCutoff, 0.623,
+::
+
+This can be switched off with code::l.vsti(\polysix).postEdits = false::. Some plugins link parameters, so moving one control can post several lines.
 
 The value is a number from 0 to 1, or a string for plugins that accept text values. A link::Classes/SlcMod:: can be used as well. Its output must be in the range 0 to 1. The parameter is then mapped to the modulator and follows it continuously, until the modulator stops or a plain value is set again.
 
@@ -46,9 +66,9 @@ subsection::Programs and presets
 code::\vstProgram:: selects one of the programs of the plugin. Not all plugins make their sounds available as programs. Some keep their presets in their own browser, where the host cannot reach them. For those, use presets: set up a sound in the editor, store it with code::savePreset::, and recall it with code::\vstPreset:: in a pattern.
 
 code::
-l.vst(\polysix).editor;                 // dial in a sound
-l.vst(\polysix).savePreset(\bass1);     // store it
-l.vst(\polysix).printPresets;           // list the stored presets
+l.vsti(\polysix).editor;                 // dial in a sound
+l.vsti(\polysix).savePreset(\bass1);     // store it
+l.vsti(\polysix).printPresets;           // list the stored presets
 
 Slc(\p, \sound, \polysix, \degree, Pseq([0, 2, 4], inf), \vstPreset, \bass1).play;
 ::
@@ -71,10 +91,13 @@ ARGUMENT:: program
 An optional program number to select when the plugin has opened.
 
 ARGUMENT:: editor
-If true (the default), the plugin is opened with its native editor, which can be shown with code::editor::.
+If true (the default), the plugin is opened with its native editor, which can be shown with code::editor::. The editor is not shown automatically.
 
 METHOD:: buildSynthDefs
 Builds the synth definition that hosts the plugins. Called when SLiCE starts.
+
+METHOD:: defName
+The name of the synth definition, code::\slcVstInstrument::.
 
 INSTANCEMETHODS::
 
@@ -87,78 +110,15 @@ The name of the instrument in SLiCE.
 ARGUMENT:: slc
 The SLiCE instance.
 
-METHOD:: free
-Closes the plugin and frees the synth.
-
-METHOD:: params
-Returns a Dictionary with the event keys of the parameters and their indices in the plugin.
-
-METHOD:: printParams
-Posts the event key, index and name of every parameter.
-
-METHOD:: setFromEvent
-Sets the parameters, program and preset found in an event. Called when the event is played, so there is normally no reason to call it yourself.
-
-ARGUMENT:: envir
-The event.
-
-METHOD:: savePreset
-Stores the current state of the plugin as a preset.
-
-ARGUMENT:: name
-The name of the preset, a Symbol.
-
-ARGUMENT:: action
-An optional function that is called when the preset has been saved.
-
-METHOD:: loadPreset
-Loads a preset.
-
-ARGUMENT:: p
-A name or index of a stored preset, or the path of an .fxp or .vstpreset file.
-
-ARGUMENT:: action
-An optional function that is called when the preset has been loaded.
-
-METHOD:: printPresets
-Posts the presets known to the host.
-
-METHOD:: resync
-Forget what has been sent, so that the next event sends its preset, program and parameters again.
-
-METHOD:: editor
-Shows or hides the native editor of the plugin.
-
-ARGUMENT:: show
-A Boolean.
-
-METHOD:: gui
-Opens the generic parameter window.
-
-METHOD:: plugin
-The name or path of the plugin.
-
-METHOD:: program
-The program number. It is the program that is selected when the plugin opens. Setting it selects that program in the plugin once it is ready.
-
-METHOD:: useEditor
-Whether the plugin is opened with an editor.
-
-METHOD:: synth
-The synth that hosts the plugin.
-
-METHOD:: controller
-The link::Classes/VSTPluginController:: of the plugin, for anything that SlcVSTi does not cover.
-
-METHOD:: ready
-True when the plugin has opened and the parameters are known. Notes and parameter changes are ignored until then.
+METHOD:: defName
+The name of the synth definition, code::\slcVstInstrument::.
 
 EXAMPLES::
 
 code::
 l = SLiCE(); // start SLiCE
 l.addSound(\polysix, SlcVSTi("Polysix"));
-l.vst(\polysix).printParams;    // the keys for the parameters
+l.vsti(\polysix).printParams;    // the keys for the parameters
 
 (
 Slc(\p,
@@ -171,6 +131,6 @@ Slc(\p,
 ).play;
 )
 
-l.vst(\polysix).editor;                // show the plugin window
-l.vst(\polysix).resync;                // restore the pattern's settings after editing by hand
+l.vsti(\polysix).editor;                // show the plugin window
+l.vsti(\polysix).resync;                // restore the pattern's settings after editing by hand
 ::

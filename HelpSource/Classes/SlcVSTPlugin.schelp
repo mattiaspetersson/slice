@@ -1,0 +1,129 @@
+TITLE:: SlcVSTPlugin
+summary:: The shared part of SlcVSTi and SlcVSTFx
+categories:: Libraries>SLiCE
+related:: Classes/SlcVSTi, Classes/SlcVSTFx, Classes/SlcMod, Classes/VSTPlugin, Classes/VSTPluginController
+
+DESCRIPTION::
+SlcVSTPlugin is the superclass of link::Classes/SlcVSTi:: (a VST instrument) and link::Classes/SlcVSTFx:: (a VST effect). It is not used directly. It handles everything that instruments and effects have in common, using the VSTPlugin extension (https://github.com/Spacechild1/vstplugin):
+
+list::
+## Searching for the plugin and opening it. Only one search runs at a time, so several plugins can be added in one block.
+## Turning the parameters of the plugin into event keys that can be used in link::Classes/Slc:: patterns, including link::Classes/SlcMod:: modulators.
+## Programs and presets.
+## Remembering what has been sent, so that only changes are sent.
+## Posting the key and value of controls that are moved in the plugin editor.
+::
+
+subsection::Parameters
+
+The key of a parameter is its name in camel case, "Filter Cutoff" becomes code::\filterCutoff::. The subclasses decide what happens when a key is already in use: link::Classes/SlcVSTi:: adds a code::vst:: prefix, and link::Classes/SlcVSTFx:: starts every key with the name of the effect. Parameters without a name become code::\param18:: (in effects code::\roomParam18::, for an effect called code::\room::), and if two parameters would get the same key, the index is added to the end.
+
+A value is a number from 0 to 1, or a string for plugins that accept text values. An link::Classes/SlcMod:: can be used instead, with the output range 0 to 1. The parameter is then mapped to the modulator, until the modulator stops or a plain value is set again.
+
+Parameters are set when an event is played, as one bundle, so they ignore code::\lag:: and code::\timingOffset::.
+
+subsection::Presets and programs
+
+Not all plugins make their sounds available as programs. For those, use presets: set up a sound in the editor, store it with code::savePreset::, and recall it with code::loadPreset:: or with the preset key in a pattern. A preset stores the whole state of the plugin. Presets are stored by VSTPlugin, per plugin.
+
+subsection::Starting up
+
+The plugin opens in the background, which can take a few seconds. Notes and parameter changes in events are ignored until code::ready:: is true. Calls to code::loadPreset::, code::editor:: and code::gui:: that are made before that are remembered, one of each kind, and carried out when the plugin is ready.
+
+CLASSMETHODS::
+
+METHOD:: new
+Create an instance. Use code::SlcVSTi:: or code::SlcVSTFx::.
+
+ARGUMENT:: plugin
+The name of the plugin as it is found by the plugin search (for VST2, the plugin name), or the full path of the plugin file.
+
+ARGUMENT:: program
+An optional program number to select when the plugin has opened.
+
+ARGUMENT:: editor
+If true (the default), the plugin is opened with its native editor, which can be shown with code::editor::. The editor is not shown automatically.
+
+INSTANCEMETHODS::
+
+METHOD:: free
+Closes the plugin and frees the synth.
+
+METHOD:: params
+Returns a Dictionary with the event keys of the parameters and their indices in the plugin.
+
+METHOD:: printParams
+Posts the event key, index and name of every parameter.
+
+METHOD:: postEdits
+Whether to post the key and value of parameters that are changed in the plugin editor, in a form that can be pasted into a pattern. Default true. Changes that come from patterns or modulators are not posted. Some plugins link parameters, so that one control can lead to several lines.
+
+code::
+l.vsti(\polysix).postEdits = false;
+::
+
+METHOD:: setFromEvent
+Sets the parameters, program and preset found in an event. Called when an event is played, so there is normally no reason to call it yourself.
+
+ARGUMENT:: envir
+The event.
+
+METHOD:: savePreset
+Stores the current state of the plugin as a preset.
+
+ARGUMENT:: name
+The name of the preset, a Symbol.
+
+ARGUMENT:: action
+An optional function that is called when the preset has been saved.
+
+METHOD:: loadPreset
+Loads a preset. Loading is asynchronous, and the plugin pauses briefly while it loads. If the plugin is not ready, the preset is loaded as soon as it is.
+
+ARGUMENT:: p
+A name or index of a stored preset, or the path of an .fxp or .vstpreset file.
+
+ARGUMENT:: action
+An optional function that is called when the preset has been loaded.
+
+METHOD:: printPresets
+Posts the presets known to the host.
+
+METHOD:: resync
+Forget what has been sent, so that the next event sends its preset, program and parameters again. Done automatically when code::Slc(...).play:: is called.
+
+METHOD:: editor
+Shows or hides the native editor of the plugin. If the plugin is not ready, this happens as soon as it is.
+
+ARGUMENT:: show
+A Boolean.
+
+METHOD:: gui
+Opens the generic parameter window. If the plugin is not ready, this happens as soon as it is.
+
+METHOD:: plugin
+The name or path of the plugin.
+
+METHOD:: program
+The program number. It is the program that is selected when the plugin opens. Setting it selects that program in the plugin once it is ready.
+
+METHOD:: useEditor
+Whether the plugin is opened with an editor.
+
+METHOD:: synth
+The synth that hosts the plugin.
+
+METHOD:: controller
+The link::Classes/VSTPluginController:: of the plugin, for anything that SlcVSTPlugin does not cover.
+
+METHOD:: ready
+True when the plugin has opened and the parameters are known.
+
+METHOD:: defName
+The name of the synth definition that hosts the plugin. Defined by the subclasses.
+
+METHOD:: presetKey
+The event key that loads a preset. code::\vstPreset:: for an instrument.
+
+METHOD:: programKey
+The event key that selects a program. code::\vstProgram:: for an instrument.

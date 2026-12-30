@@ -1,13 +1,13 @@
 TITLE:: Slc
 summary:: Pattern definitions for SLiCE event types, with manual triggering, and subdivision.
 categories:: Libraries>SLiCE
-related:: Classes/Pdef, Classes/Pbind, Classes/Event, Classes/SlcMod, Classes/SlcSends, Classes/SlcVSTInstrument
+related:: Classes/Pdef, Classes/Pbind, Classes/Event, Classes/SlcMod, Classes/SlcSends, Classes/SlcVSTi, Classes/SlcVSTFx
 
 DESCRIPTION::
 Slc defines event patterns for SLiCE. code::Slc(key, ...)::  takes the arguments of a link::Classes/Pbind:: and returns a link::Classes/Pdef:: stored under code::key::, so it can be played, stopped and replaced like any Pdef. Beyond that it adds:
 
 list::
-## strong::Event definitions.:: The parent event for code::\note:: and the code::\bendMidi:: event type are defined here, together with event subdivision (code::\div::). The parent event sets the instrument to be used for each event through the code::\sound:: key. It automatically detects the instument type (\sample, \synth, \midi, \cv, or \vsti). It also handles routing within the code::SLiCE:: system and displays all used synth and fx parameters for the running pattern.
+## strong::Event definitions.:: The parent event for code::\note:: and the code::\bendMidi:: event type are defined here, together with event subdivision (code::\div::). The parent event sets the instrument to be used for each event through the code::\sound:: key. It automatically detects the instrument type (\sample, \synth, \midi, \cv, or \vsti). It also handles routing within the code::SLiCE:: system and displays all used synth and fx parameters for the running pattern.
 ## strong::Manual triggering.:: Events with code::\manual, true:: wait for a trigger, sent with code::next::, before they are played.
 ## strong::Modulators in any parameter.:: link::Classes/SlcMod:: objects can be used in synth parameters as well as in language-side parameters such as MIDI control change, and code::\dur:: . Slc resolves them as events leave the pattern.
 ::
@@ -26,7 +26,7 @@ subsection::Event definitions
 Slc registers two things for SLiCE patterns when SuperCollider starts, see link::#*installEvents:::
 
 definitionList::
-## parent event for code::\note:: || Run for each event before it is played. It selects the sound from code::\sound:: (a buffer, a SynthDef, a MIDI instrument a CV, or a VST instrument), sets the event type, maps modulators into every synth parameter, applies probability (code::\prob::, default 1), sets the output group, bus and waveshaper buffers, routes the effect sends of the pattern (see below), and subdivides the event.
+## parent event for code::\note:: || Run for each event before it is played. It selects the sound from code::\sound:: (a buffer, a SynthDef, a MIDI instrument a CV, or a VST instrument), sets the event type, maps modulators into every synth parameter, applies probability (code::\prob::, default 1), sets the output group, bus and waveshaper buffers, routes the effect sends of the pattern (see below), passes parameters to VST effects (see link::Classes/SlcVSTFx::), and subdivides the event.
 note::
 The parent event assumes the default code::\note:: event type and changes the type according to the code::\sound:: key. Thus, you should never set the code::\type:: in Slc patterns!
 ::
@@ -152,6 +152,30 @@ Slc(\b, \sound, \sine, \degree, Pseq([0, -3], inf), \vrb, 0.0).play;
 
 To tell the patterns apart, Slc adds code::\slcKey::, set to the key of the pattern, to every event it creates. The parent event passes it on to link::Classes/SlcSends::, which gives each pattern its own bus and send synths, and frees them once the pattern has been quiet for a while. Setting code::\slcKey:: yourself in the arguments makes several patterns share the same sends. Patterns that weren't created with Slc share one set of sends. See the link::Classes/SlcSends:: page for details, including how hardware instruments are handled.
 
+subsection::VST instruments and effects
+
+When code::\sound:: is a link::Classes/SlcVSTi::, the notes are played to the plugin and its parameters are available as keys. The keys are the parameter names in camel case; code::l.vsti(\polysix).printParams:: lists them. Effects that are added with link::Classes/SlcVSTFx:: are used like other effects, with a send level under the name of the effect, and their parameters have keys that start with that name.
+
+code::
+l.addSound(\polysix, SlcVSTi("Polysix"));
+l.addFx(\room, SlcVSTFx("ValhallaRoom"));
+
+(
+Slc(\p,
+	\sound, \polysix,
+	\degree, Pseq([0, 2, 4, 7], inf),
+	\dur, 0.25,
+	\vcfCutoff, Pwhite(0.2, 0.9),      // a parameter of the instrument, 0 to 1
+	\egRelease, SlcMod(\knob1),        // a modulator, with the output range 0 to 1
+	\vstPreset, \bass1,                // a preset stored with savePreset
+	\room, 0.4,                        // send level of the effect
+	\roomMix, 0.5                      // a parameter of the effect
+).play;
+)
+::
+
+Parameter changes are sent when an event is played, and only when the value has changed. Calling code::play:: on an Slc makes every VST instrument and effect send its preset and parameters again, so a pattern that is restarted restores its sound.
+
 CLASSMETHODS::
 
 METHOD:: new
@@ -229,14 +253,12 @@ METHOD:: pdef
 The link::Classes/Pdef:: the handle refers to.
 
 METHOD:: play
-Play the pattern. Arguments are passed on to link::Classes/Pdef#-play::.
+Play the pattern. Arguments are passed on to link::Classes/Pdef#-play::. VST instruments and effects are first told to send their preset and parameters again, see above.
 
 METHOD:: stop
 Stop the pattern and discard its waiting triggers.
 
 EXAMPLES::
-
-code::
 
 code::
 l = SLiCE(); // enter SLiCE

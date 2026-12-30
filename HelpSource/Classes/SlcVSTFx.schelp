@@ -1,0 +1,141 @@
+TITLE:: SlcVSTFx
+summary:: A VST effect for SLiCE
+categories:: Libraries>SLiCE
+related:: Classes/SLiCE, Classes/Slc, Classes/SlcMod, Classes/SlcSends, Classes/SlcVSTi, Classes/SlcVSTPlugin, Classes/VSTPlugin, Classes/VSTPluginController
+
+DESCRIPTION::
+SlcVSTFx lets SLiCE use a VST effect, using the VSTPlugin extension (https://github.com/Spacechild1/vstplugin). It is added with SLiCE's code::addFx::, in place of an effect function:
+
+code::
+l.addFx(\room, SlcVSTFx("ValhallaRoom"));
+::
+
+The plugin runs in a synth in the effects group. It reads the effect bus that belongs to the name given to code::addFx::, and its output goes to the master. This means that it is used from patterns like any other effect, with an event key that has the name of the effect as the send level, and that the send levels of link::Classes/SlcSends:: work in the same way:
+
+code::
+(
+Slc(\p,
+	\sound, \polysix,
+	\degree, Pseq([0, 2, 4, 7], inf),
+	\room, 0.4,       // the send level
+	\roomMix, 0.5     // a parameter of the plugin
+).play;
+)
+::
+
+The effect is reached with code::l.vstFx(name)::, which is the same as code::SlcVSTFx.at(name)::. It is removed with code::l.removeFx(name)::, which also closes the plugin. Adding an effect under a name that is already used replaces the old one.
+
+note::
+VSTPlugin must be installed, otherwise the class does not compile. The plugin has to be found by the plugin search, which happens automatically the first time it is used.
+::
+
+The plugin opens in the background. Calls like code::loadPreset::, code::editor:: and code::gui:: that are made before it is ready are remembered and carried out when it is, so they can be written right after code::addFx::.
+
+Most of the methods are shared with link::Classes/SlcVSTi:: and are described on the link::Classes/SlcVSTPlugin:: page.
+
+subsection::Parameters
+
+Every parameter of the plugin becomes a key that can be used in an code::Slc:: pattern. The events of every pattern reach every effect, so the keys of an effect start with the name it was added with. "Dry/Wet" in an effect called code::\room:: becomes code::\roomDryWet::. Parameters without a name become code::\roomParam18::, and if two parameters would get the same key, the index is added to the end. Use code::printParams:: to see the keys, or move a control in the plugin editor to have its key and value posted in a form that can be pasted into a pattern (see code::postEdits::).
+
+The value is a number from 0 to 1, or a string for plugins that accept text values. A link::Classes/SlcMod:: can be used as well, with the output range 0 to 1. The parameter is then mapped to the modulator and follows it continuously, until the modulator stops or a plain value is set again.
+
+note::
+The controls of effects that are defined with a function return to their default value when an event does not use them. A parameter of a plugin keeps its last value instead, because SLiCE does not know the default of a plugin parameter. When several patterns set the same parameter, the one that plays last wins.
+::
+
+subsection::Programs and presets
+
+code::\roomProgram:: selects one of the programs of the plugin, and code::\roomPreset:: loads a preset that was stored with code::savePreset::, for an effect called code::\room::. The names start with the name of the effect so that they don't reach other plugins. See link::Classes/SlcVSTi#Programs and presets:: for what presets can and cannot do.
+
+code::
+l.vstFx(\room).editor;                  // dial in a sound
+l.vstFx(\room).savePreset(\bigHall);    // store it
+
+Slc(\p, \sound, \saw, \room, 0.4, \roomPreset, \bigHall).play;
+::
+
+subsection::Keeping the sound in step with the pattern
+
+An effect remembers what it has sent, as an instrument does, so changes made in the editor are not undone until the value in the pattern changes. code::resync:: clears this memory. It is done automatically for all VST effects when code::Slc(...).play:: is called, and after Cmd-. when the plugin is reopened.
+
+CLASSMETHODS::
+
+METHOD:: new
+Create an effect.
+
+ARGUMENT:: plugin
+The name of the plugin as it is found by the plugin search (for VST2, the plugin name), or the full path of the plugin file.
+
+ARGUMENT:: program
+An optional program number to select when the plugin has opened.
+
+ARGUMENT:: editor
+If true (the default), the plugin is opened with its native editor, which can be shown with code::editor::. The editor is not shown automatically.
+
+METHOD:: at
+Get an effect by the name it was added with.
+
+ARGUMENT:: name
+The name of the effect, a Symbol.
+
+returns:: An SlcVSTFx, or nil.
+
+METHOD:: setFromEvent
+Send the parameters, programs and presets found in an event to all VST effects. Called from the parent event of link::Classes/Slc:: for each event, so there is normally no reason to call it yourself.
+
+ARGUMENT:: envir
+The event.
+
+METHOD:: resyncAll
+Call code::resync:: for all VST effects.
+
+METHOD:: buildSynthDefs
+Builds the synth definition that hosts the plugins. Called when SLiCE starts, and when an effect is started.
+
+METHOD:: defName
+The name of the synth definition, code::\slcVstFx::.
+
+INSTANCEMETHODS::
+
+METHOD:: start
+Creates the synth, opens the plugin and finds its parameters. Called by SLiCE when the effect is added, and again after Cmd-.
+
+ARGUMENT:: name
+The name of the effect in SLiCE.
+
+ARGUMENT:: slc
+The SLiCE instance.
+
+METHOD:: free
+Closes the plugin, frees the synth and removes the effect from SLiCE.
+
+METHOD:: defName
+The name of the synth definition, code::\slcVstFx::.
+
+METHOD:: presetKey
+The event key that loads a preset, the name of the effect followed by code::Preset::.
+
+METHOD:: programKey
+The event key that selects a program, the name of the effect followed by code::Program::.
+
+EXAMPLES::
+
+code::
+l = SLiCE(); // start SLiCE
+l.addFx(\room, SlcVSTFx("ValhallaRoom"));
+l.vstFx(\room).printParams;        // the keys for the parameters
+
+(
+Slc(\p,
+	\sound, \saw,
+	\degree, Pseq([0, 2, 4, 7], inf),
+	\dur, 0.25,
+	\room, 0.4,
+	\roomMix, 0.5,
+	\roomDecay, SlcMod(\lfo, { SinOsc.kr(0.05).range(0.2, 0.8) })
+).play;
+)
+
+l.vstFx(\room).editor;             // show the plugin window
+l.removeFx(\room);                 // remove the effect and close the plugin
+::

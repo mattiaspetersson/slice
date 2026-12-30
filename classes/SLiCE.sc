@@ -68,6 +68,7 @@ SLiCE {
 			SlcMod.buildSynthDefs;
 			SlcSends.buildSynthDefs;
 			SlcVSTi.buildSynthDefs;
+			SlcVSTFx.buildSynthDefs;
 
 			server.sync;
 
@@ -276,31 +277,6 @@ SLiCE {
 					"No hwInput set!".warn;
 					"You can still send MIDI but the receiving synth is not routed through SLiCE.".warn;
 				};
-
-				/*if(hwInput.isInteger) {
-					if(format == \mono) {
-						midiInstruments[name][\hwInputSynth] = Synth(\hwInputMono, [
-							\hwInBus, midiInstruments[name][\hwInput],
-							\fxOut, SlcSends.instrumentBus(name),
-							\out, masterBus,
-							\reverbOut, reverbBus,
-							\amp, 1.0,
-							\done, 0
-						], synthGroup);
-					} {
-						midiInstruments[name][\hwInputSynth] = Synth(\hwInputStereo, [
-							\hwInBus, midiInstruments[name][\hwInput],
-							\fxOut, SlcSends.instrumentBus(name),
-							\out, masterBus,
-							\reverbOut, reverbBus,
-							\amp, 1.0,
-							\done, 0
-						], synthGroup);
-					};
-				}{
-					"No hwInput set!".warn;
-					"You can still send MIDI but the receiving synth is not routed through SLiCE.".warn;
-				};*/
 			},
 
 			CVSynth, {
@@ -335,31 +311,6 @@ SLiCE {
 					"No hwInput set!".warn;
 					"You can still send CV but the receiving synth's output is not routed through SLiCE.".warn;
 				};
-
-				/*if(hwInput.isInteger) {
-					if(format == \mono) {
-						cvInstruments[name][\hwInputSynth] = Synth(\hwInputMono, [
-							\hwInBus, cvInstruments[name][\hwInput],
-							\fxOut, SlcSends.instrumentBus(name),
-							\out, masterBus,
-							\reverbOut, reverbBus,
-							\amp, 1.0,
-							\done, 0
-						], synthGroup);
-					} {
-						cvInstruments[name][\hwInputSynth] = Synth(\hwInputStereo, [
-							\hwInBus, cvInstruments[name][\hwInput],
-							\fxOut, SlcSends.instrumentBus(name),
-							\out, masterBus,
-							\reverbOut, reverbBus,
-							\amp, 1.0,
-							\done, 0
-						], synthGroup);
-					};
-				}{
-					"No hwInput set!".warn;
-					"You can still send CV but the receiving synth's output is not routed through SLiCE.".warn;
-				};*/
 			},
 
 			SlcVSTi, {
@@ -390,23 +341,51 @@ and the input channel index the synth is connected to.
 
 	}
 
-	addFx {|name, func|
+	/*addFx {|name, func|
 		{
 			SLiCE.buildFx(name, func);
 			server.sync;
 			currentlyLoadedSynthDefs.add(name);
 			fx[name] !? { |old| old.free };
-			//fx[name] = Synth(name, [\in, SlcSends.effectBus(name), \out, masterBus], fxGroup);
 			fx[name] = Synth(name, [\in, SlcSends.effectBus(name).index, \out, masterBus], fxGroup);
 		}.fork;
+	}*/
+
+	addFx {|name, func|
+		SlcVSTFx.at(name) !? { |v| v.free };    // an old VST effect releases its plugin and fx[name]
+		if(func.isKindOf(SlcVSTFx)) {
+			fx[name] !? { |old| old.free };
+			func.start(name, this);
+		} {
+			{
+				SLiCE.buildFx(name, func);
+				server.sync;
+				currentlyLoadedSynthDefs.add(name);
+				fx[name] !? { |old| old.free };
+				fx[name] = Synth(name, [\in, SlcSends.effectBus(name).index, \out, masterBus], fxGroup);
+			}.fork;
+		};
 	}
 
-	removeFx {|name|
+	/*removeFx {|name|
 		fx[name].free;
 		fx.removeAt(name);
 		SlcSends.removeEffect(name);
 		currentlyLoadedSynthDefs.remove(name);
 		SynthDef.removeAt(name);
+	}*/
+
+	removeFx {|name|
+		if(SlcVSTFx.at(name).notNil) {
+			SlcVSTFx.at(name).free;             // also removes fx[name]
+			SlcSends.removeEffect(name);
+		} {
+			fx[name].free;
+			fx.removeAt(name);
+			SlcSends.removeEffect(name);
+			currentlyLoadedSynthDefs.remove(name);
+			SynthDef.removeAt(name);
+		};
 	}
 
 	addCtrl { |name, type, msgArray|
@@ -457,7 +436,13 @@ and the input channel index the synth is connected to.
 		};
 	}
 
-	vst { |name| ^midiInstruments[name][\vstInstrument] }
+	vsti { |name|
+		^midiInstruments[name] !? { |inst| inst[\vstInstrument] }
+	}
+
+	vstFx { |name|
+		^SlcVSTFx.at(name)
+	}
 
 	listSounds {
 		buffers.keysDo{|name|
@@ -475,9 +460,13 @@ and the input channel index the synth is connected to.
 			};
 		};
 
-		midiInstruments.keysDo{|name|
+		midiInstruments.keysValuesDo{|name, inst|
 			usedNames.add(name);
-			("\% (midi)").format(name).postln;
+			if(inst[\vstInstrument].notNil) {
+				("\% (vsti: %)").format(name, inst[\vstInstrument].plugin).postln;
+			} {
+				("\% (midi)").format(name).postln;
+			};
 		};
 
 		cvInstruments.keysDo{|name|
@@ -543,7 +532,11 @@ and the input channel index the synth is connected to.
 			);
 
 			fx.keys.do { |name|
-				fx[name] = Synth(name, [\in, SlcSends.effectBus(name), \out, masterBus], fxGroup);
+				if(SlcVSTFx.at(name).notNil) {
+					SlcVSTFx.at(name).start(name, this);   // reopens the plugin
+				} {
+					fx[name] = Synth(name, [\in, SlcSends.effectBus(name), \out, masterBus], fxGroup);
+				};
 			};
 
 			midiInstruments.keys.do { |name|
