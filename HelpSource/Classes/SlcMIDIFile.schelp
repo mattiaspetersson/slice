@@ -1,0 +1,108 @@
+TITLE:: SlcMIDIFile
+summary:: Turn a standard MIDI file into patterns, for use as a cantus firmus
+categories:: Libraries>SLiCE
+related:: Classes/SlcCFPlayer, Classes/SlcCF, Classes/SimpleMIDIFile
+
+DESCRIPTION::
+SlcMIDIFile reads a standard MIDI file with link::Classes/SimpleMIDIFile:: (from the wslib quark) and makes patterns of its notes. The patterns can be used as a cantus firmus (see link::Classes/SlcCFPlayer::), or be played.
+
+code::
+m = SlcMIDIFile("~/Music/chords.mid");
+m.info;                                         // posts the tracks and channels
+
+l.addCtrl(\cf1, \cf, m.pattern(repeats: inf));  // one voice for each track
+
+Slc(\a, \degree, Pseq((0..7), inf), \dur, 0.25,
+    \scale, SlcCF(\cf1, \midinote, { |n| n.mod(12).asSet.asArray.sort }, which: \held)
+).play(quant: 4);
+::
+
+Times are in beats (quarter notes), as they are written in the file. Tempo changes in the file are not followed. The tempo is up to the clock. code::tempo:: is the first tempo of the file in bpm, so code::TempoClock.default.tempo = m.tempo / 60:: gives the speed of the file.
+
+Notes that start within code::tolerance:: of each other are one chord. Gaps are rests.
+
+subsection::Events
+
+Each voice is a Pbind with the keys
+list::
+## code::\midinote:: the note number, an array for a chord
+## code::\note:: the same, relative to middle C (midinote - 60)
+## code::\amp:: the velocity divided by 127, an array for a chord
+## code::\dur:: the time to the next event
+## code::\sustain:: the length of the note (the longest one of a chord), which link::Classes/SlcCF:: uses with code::which: \held::
+## code::\track:: and code::\channel::
+::
+
+Rests have code::\rest:: as the notes, and are ignored by the cantus firmus. All the voices have the same length, rounded up to whole bars, so they stay aligned in a loop.
+
+note::
+Many files have tracks that are not wanted, such as drums or a tempo track. code::info:: shows which are there, and code::tracks:: and code::channels:: of code::pattern:: select the ones to use.
+::
+
+CLASSMETHODS::
+
+METHOD:: new
+Read a file.
+
+ARGUMENT:: path
+The path of the file. The file must exist, and wslib must be installed, otherwise the result is nil.
+
+ARGUMENT:: barLength
+The length of a bar in beats. The length of the pattern is rounded up to a whole number of bars. Default 4.
+
+INSTANCEMETHODS::
+
+METHOD:: info
+Post the tempo, the length and for each track and channel the number of notes and their lowest and highest note.
+
+METHOD:: pattern
+Make a pattern.
+
+ARGUMENT:: split
+How the notes are divided into voices: code::\track:: (default), code::\channel::, code::\both:: for each track and channel, or code::\all:: for a single voice.
+
+ARGUMENT:: tracks
+Only these tracks (a number or an array). nil for all.
+
+ARGUMENT:: channels
+Only these channels. nil for all.
+
+ARGUMENT:: repeats
+The number of times the whole is played, code::inf:: for a loop. Default 1.
+
+returns:: A Ppar, with a voice for each group of notes.
+
+METHOD:: tolerance
+The time in beats within which notes that start are one chord. Default 0.02. Settable.
+
+METHOD:: notes
+The notes of the file, an array of events with track, time, channel, note, vel, and dur (in beats).
+
+METHOD:: length
+The length in beats, rounded up to a whole number of bars.
+
+METHOD:: tempo
+The first tempo in the file, in bpm.
+
+METHOD:: division
+The number of ticks per quarter note of the file.
+
+METHOD:: path
+
+EXAMPLES::
+
+code::
+m = SlcMIDIFile("~/Music/bach.mid");
+m.info;
+
+// listen to it (with the default synth)
+Pdef(\mid, m.pattern).play;
+
+// only the first two tracks, as one voice
+l.addCtrl(\cf1, \cf, m.pattern(\all, tracks: [1, 2], repeats: inf));
+
+// follow the notes that sound with a scale
+Slc(\a, \sound, \sine, \degree, Pseq((0..7), inf), \dur, 0.25,
+    \scale, SlcCF(\cf1, \midinote, { |n| n.mod(12).asSet.asArray.sort }, which: \held,
+        default: [0, 2, 4, 5, 7, 9, 11])).play(quant: 4);
+::

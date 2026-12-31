@@ -174,7 +174,8 @@ SlcMod {
 		var index;
 
 		// not a controller: behaves exactly as a plain SlcMod
-		if(c.isNil) { ^f };
+		// (a controller without a bus, such as a cantus firmus, is not a signal)
+		if(c.isNil or: { c[\ctrlBus].isNil }) { ^f };
 
 		// controller bus holds 0..1; hand the function a bipolar signal
 		index = c[\ctrlBus].index;

@@ -1,0 +1,90 @@
+TITLE:: SlcCF
+summary:: A reference to a value of a cantus firmus, for use in Slc patterns
+categories:: Libraries>SLiCE
+related:: Classes/SlcCFPlayer, Classes/SlcMIDIFile, Classes/Slc, Classes/SlcMod
+
+DESCRIPTION::
+SlcCF is put in an link::Classes/Slc:: pattern in place of a value. It is replaced by the value of a cantus firmus (see link::Classes/SlcCFPlayer::) as each event leaves the pattern, so the value is the one that is current at the time the event is played. It can be used for any key, such as code::\scale::, code::\ctranspose::, code::\amp:: or code::\dur::, apart from code::\manual::, which is read before the event is resolved.
+
+code::
+Slc(\a, \sound, \sine, \degree, Pseq((0..7), inf), \dur, 0.25,
+    \scale, SlcCF(\cf1, \val)).play(quant: 4);
+::
+
+Several patterns can use the same cantus firmus, and they all see the same state. A cantus firmus and a link::Classes/SlcMod:: can have the same name, since a SlcMod ignores a controller without a signal.
+
+The SlcCF can also be used in a pattern that is not made by Slc, with code::pfunc::.
+
+subsection::Using the values of a chord
+
+A cantus firmus event can have several keys, and a value can be a chord. A function turns it into what is needed:
+
+code::
+// the pitch classes of the notes that sound, as a scale
+\scale, SlcCF(\cf1, \midinote, { |n| n.mod(12).asSet.asArray.sort }, which: \held, default: [0, 2, 4, 5, 7, 9, 11])
+
+// one key as a transposition
+\ctranspose, SlcCF(\cf1, \root, { |r| r - 60 }, 0)
+
+// the chord that is coming
+\scale, SlcCF(\cf1, \val, which: \next)
+::
+
+note::
+The values are used as scale steps by Event, so for a scale, give code::default:: a scale, and keep the values within an octave, for example with code::mod(12)::. Large values, as raw MIDI notes, push the frequency very high.
+::
+
+CLASSMETHODS::
+
+METHOD:: new
+Make a reference.
+
+ARGUMENT:: name
+The name of the cantus firmus.
+
+ARGUMENT:: key
+The key of its event to read. Default code::\val::.
+
+ARGUMENT:: func
+An optional function that gets the value and returns what is used. It is not applied to the default.
+
+ARGUMENT:: default
+Used when there is no value yet, or the key is missing, or no voice is sounding. Without a default, the key is nil (and so left out by Event).
+
+ARGUMENT:: which
+code::\current:: (default), code::\next::, code::\all::, or code::\held::. See link::Classes/SlcCFPlayer#-get::.
+
+ARGUMENT:: voice
+Only this voice (the number of a pattern in a Ppar, from 0).
+
+METHOD:: resolve
+Replace the SlcCF objects in an event with their values. Slc does this. Returns the event.
+
+ARGUMENT:: event
+
+INSTANCEMETHODS::
+
+METHOD:: value
+The value now.
+
+METHOD:: pfunc
+returns:: A Pfunc that reads the value when the pattern asks for the next event, which can be before the event is played.
+
+METHOD:: name
+METHOD:: key
+METHOD:: func
+METHOD:: default
+METHOD:: which
+METHOD:: voice
+
+EXAMPLES::
+
+code::
+l.addCtrl(\cf1, \cf, Pbind(\val, Pseq([[0, 2, 4, 6], [-1, 1, 3, 5]], inf), \dur, 8), quant: 4);
+
+Slc(\a, \sound, \sine, \degree, Pseq((0..7), inf), \dur, 0.25, \scale, SlcCF(\cf1, \val)).play(quant: 4);
+Slc(\b, \sound, \saw, \degree, Pseq([0, 2, 4], inf), \dur, 1, \scale, SlcCF(\cf1, \val), \ctranspose, -12).play(quant: 4);
+
+// in a normal Pbind
+Pbind(\degree, Pseq((0..7), inf), \scale, SlcCF(\cf1, \val).pfunc, \dur, 0.25).play;
+::

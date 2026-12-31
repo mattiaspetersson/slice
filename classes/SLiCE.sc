@@ -370,16 +370,31 @@ and the input channel index the synth is connected to.
 		};
 	}
 
-	addCtrl { |name, type, msgArray|
+	addCtrl { |name, type, msgArray, quant = 4|
 		var old = externalControllers[name];
-		var bus = old !? { old[\ctrlBus] } ?? { Bus.control(server, 1) };
-		var freeInput;
+		var bus, freeInput;
 
-		if([\midi, \osc, \cv].includes(type).not) {
-			"Type must be either midi, osc, or cv".warn;
+		if([\midi, \osc, \cv, \cf].includes(type).not) {
+			"Type must be either midi, osc, cv, or cf".warn;
 			^nil
 		};
 
+		// a cantus firmus: msgArray is the pattern, and has no bus
+		if(type == \cf) {
+			var player;
+			old !? { old[\free].value };    // frees whatever was there, including a bus
+			player = SlcCFPlayer(name, msgArray, quant);
+			externalControllers[name] = (
+				type: \cf,
+				cf: player,
+				msgArray: msgArray,
+				freeInput: { player.free },
+				free: { player.free }
+			);
+			^player
+		};
+
+		bus = old !? { old[\ctrlBus] } ?? { Bus.control(server, 1) };
 		old !? { old[\freeInput].value };
 
 		switch(type,
@@ -432,6 +447,10 @@ and the input channel index the synth is connected to.
 
 	extFx { |name|
 		^SlcExternalFx.at(name)
+	}
+
+	cf { |name|
+		^SlcCFPlayer.at(name)
 	}
 
 	listSounds {
@@ -686,7 +705,7 @@ and the input channel index the synth is connected to.
 			Line.kr(0, 1, beatDur * (eventDur + delTime + delFbTime), doneAction: done);
 
 			// vibrato / freq modulation
-			f = f + SinOsc.ar(vibratoRate * beatDur.reciprocal, 0, vibrato);
+			f = (f + SinOsc.ar(vibratoRate * beatDur.reciprocal, 0, vibrato)).clip(20.0, 20000.0);
 
 			// wrap function in here -----------------------------------------------------
 			sig = SynthDef.wrap(func,

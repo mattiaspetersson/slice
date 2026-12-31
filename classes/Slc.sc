@@ -78,13 +78,19 @@ Slc {
 		if(args.isEmpty) { ^super.newCopyArgs(key) };
 
 		^Pdef(key, Pcollect(
-			{ |ev| SlcMod.resolve(ev) },
+			{ |ev|
+				SlcCF.resolve(ev);   // values of a Cantus Firmus, read as the event is played
+				SlcMod.resolve(ev)
+			},
 			this.prManual(key, Pbind(\slcKey, key, *args))
 		));
 	}
 
 	*stop {
-		Pdef.all.keysValuesDo { |k, v| v.stop };
+		// a cantus firmus keeps running, it is not one of the patterns
+		Pdef.all.keysValuesDo { |k, v|
+			if(k.asString.beginsWith("slcCF_").not) { v.stop };
+		};
 		pending.clear;
 	}
 

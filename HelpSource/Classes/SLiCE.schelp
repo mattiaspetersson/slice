@@ -1,7 +1,7 @@
 TITLE:: SLiCE
-summary:: Simple Live Coding Environment
+summary:: Simplified Live Coding Environment
 categories:: Live Coding, Patterns
-related:: Classes/Event, Classes/Pattern, Classes/Pbind, Classes/Pdef, Classes/Slc, Classes/SlcMod, Classes/SlcSends, Classes/SlcFx, Classes/SlcExternalFx, Classes/SlcVSTPlugin, Classes/SlcVSTi, Classes/SlcVSTFx
+related:: Classes/Event, Classes/Pattern, Classes/Pbind, Classes/Pdef, Classes/Slc, Classes/SlcMod, Classes/SlcSends, Classes/SlcFx, Classes/SlcExternalFx, Classes/SlcVSTPlugin, Classes/SlcVSTi, Classes/SlcVSTFx, Classes/SlcCFPlayer, Classes/SlcCF, Classes/SlcMIDIFile
 
 DESCRIPTION::
 SLiCE is a Simplified Live Coding Environment, that provides a framework for pattern interaction by adding useful default values and a streamlined link::Classes/SynthDef:: factory. It adds default values to link::Classes/Event::'s \note type; i.e., do not change the \type in the patterns you write within SLiCE.
@@ -159,23 +159,6 @@ list::
 ::
 
 
-
-
-ARGUMENT:: name
-The name of the effect, a Symbol.
-
-ARGUMENT:: func
-One of
-list::
-## A function that gets the signal of the effect bus as its first argument and returns the output. Other arguments become controls of the effect.
-## A link::Classes/SlcVSTFx::, which uses a VST effect.
-## A link::Classes/SlcExternalFx::, which uses an effect that is connected to the audio interface.
-::
-
-
-
-
-
 METHOD:: addFx
 Add an effect. It is used from patterns with an event key that has the name of the effect, which sets the send level.
 
@@ -222,29 +205,42 @@ The name of the effect to remove.
 
 
 METHOD:: addCtrl
-Define an external controller, or redefine an existing one. Each controller owns a control bus that always holds a normalized value between 0 and 1, whatever the input type. Controllers are stored in code::externalControllers::, and are read by link::Classes/SlcMod:: objects.
+Add a controller, whose value can be used in patterns with link::Classes/SlcMod::, or (for code::\cf::) with link::Classes/SlcCF::. Adding a controller under a name that is used replaces it
 
 When a controller is redefined, its bus is reused, so SlcMods that already read from it stay valid. Only the input handler is replaced.
 
 ARGUMENT:: name
-A symbol naming the controller. An SlcMod with the same key (or with this name as its code::ctrl:: argument) reads from it.
+The name of the controller, a Symbol.
 
 ARGUMENT:: type
-The kind of input, one of code::\midi::, code::\osc:: or code::\cv::. Any other value prints a warning and defines nothing.
+One of
+list::
+## code::\midi:: A MIDI control change. code::msgArray:: is code::[ccNum, chan]::.
+## code::\osc:: An OSC message. code::msgArray:: is code::[path, inLo, inHi]::.
+## code::\cv:: An input of the sound card. code::msgArray:: is code::[input, inLo, inHi]::.
+## code::\cf:: A cantus firmus: code::msgArray:: is a pattern, which runs on its own and keeps values that other patterns read with link::Classes/SlcCF::. A Ppar of several patterns, for example from link::Classes/SlcMIDIFile::, gives one voice for each pattern. See link::Classes/SlcCFPlayer::.
+::
 
 ARGUMENT:: msgArray
-Settings for the input. The contents depend on the type:
+See type.
 
-definitionList::
-## \midi || code::[ccNum, chan]::. A control change number and a MIDI channel. Values 0 to 127 are scaled to 0 to 1. A nil entry matches any.
-## \osc || code::[path, inLo, inHi]::. An OSC path, and the range of the first argument of the message, which is scaled to 0 to 1. The range defaults to 0 to 1.
-## \cv || code::[input, inLo, inHi]::. A soundcard input number, and the voltage range to scale to 0 to 1. The range defaults to -1 to 1.
-::
+ARGUMENT:: quant
+Only for code::\cf::: the quant of the start of the pattern, in beats. Default 4. nil starts at once.
+
+returns:: The link::Classes/SlcCFPlayer:: for code::\cf::, otherwise nil. A wrong type posts a warning and returns nil.
+
 
 code::
 SLiCE.instance.addCtrl(\knob3, \midi, [21, 0]);
 SLiCE.instance.addCtrl(\fader, \osc, ["/fader1", 0, 127]);
 SLiCE.instance.addCtrl(\cv1, \cv, [0, -1, 1]);
+SLiCE.instance.addCtrl(\cf1, \cf, Pbind(\val, Pseq([[0, 3, 5, 7], [-2, 2, 4, 8, 9]], inf), \dur, 8), quant: 4);
+
+Slc(\a,
+	\degree, Pseq((0..7), inf),
+	\dur, 0.25,
+	\scale, SlcCF(\cf1, \val)
+).play(quant: 4);
 ::
 
 NOTE::
@@ -315,6 +311,13 @@ The name of the effect.
 
 returns:: An SlcExternalFx, or nil.
 
+METHOD:: cf
+Get the link::Classes/SlcCFPlayer:: of a cantus firmus that was added with code::addCtrl::.
+
+ARGUMENT:: name
+The name of the controller.
+
+returns:: An SlcCFPlayer, or nil.
 
 METHOD:: listSounds
 Lists the currently loaded sounds by name.
