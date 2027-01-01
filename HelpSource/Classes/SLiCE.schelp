@@ -159,6 +159,38 @@ list::
 ::
 
 
+METHOD:: removeSound
+Remove a sound that was added with code::addSound::, and free what it uses.
+
+ARGUMENT:: name
+The name of the sound, a Symbol. It can be a sample, a folder of samples, a synth function, a hardware MIDI instrument, a CV instrument, or a VST instrument (link::Classes/SlcVSTi::).
+
+ARGUMENT:: prefix
+If true (the default), the buffers of a folder are removed as well, that is all buffers with names that begin with the name and a dash (code::name-file::, as code::addSound:: names them). If false, only a buffer with exactly this name is removed.
+
+What is removed depends on the kind of sound:
+list::
+## A sample: its buffer is freed.
+## A synth function: it is removed from the list of loaded synth definitions and from the server.
+## A hardware MIDI instrument: its input synth is freed and all notes are turned off on all 16 channels. The MIDI connection is not closed.
+## A CV instrument: its input synth and CV synth are freed.
+## A VST instrument: its plugin, synth and editor are closed (see link::Classes/SlcVSTi::).
+::
+
+What was removed is posted, and a warning is posted if there is no sound with the name. Patterns that still use the sound play rests. Since the sound is removed from what is restored after Cmd-., it does not come back.
+
+code::
+l.removeSound(\kick);                    // a sample, and all buffers named kick-...
+l.removeSound(\kick, prefix: false);     // only the sample with this exact name
+l.removeSound(\polysix);                 // a VST instrument
+::
+
+note::
+The send bus of an instrument (see link::Classes/SlcSends::) is not freed.
+::
+
+
+
 METHOD:: addFx
 Add an effect. It is used from patterns with an event key that has the name of the effect, which sets the send level.
 

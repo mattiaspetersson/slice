@@ -337,8 +337,51 @@ and the input channel index the synth is connected to.
 		);
 	}
 
-	removeSound {|name|
+	removeSound { |name, prefix = true|
+		var removed = List.new;
 
+		// samples: the buffer with the name, and for a folder all the "name-file" buffers
+		buffers.keys.asArray.do { |k|
+			if(k == name or: { prefix and: { k.asString.find(name.asString ++ "-") == 0 } }) {
+				buffers[k].free;
+				buffers.removeAt(k);
+				removed.add(k);
+			};
+		};
+
+		// synth functions
+		if(currentlyLoadedSynthDefs.includes(name)) {
+			currentlyLoadedSynthDefs.remove(name);
+			SynthDescLib.global.synthDescs.removeAt(name);
+			server.sendMsg(\d_free, name);
+			removed.add(name);
+		};
+
+		// hardware MIDI instruments and VST instruments
+		midiInstruments[name] !? { |inst|
+			if(inst[\vstInstrument].notNil) {
+				inst[\vstInstrument].free;
+			} {
+				inst[\hwInputSynth] !? { |s| s.free };
+				inst[\midiOut] !? { |m| 16.do { |ch| m.allNotesOff(ch) } };
+			};
+			midiInstruments.removeAt(name);
+			removed.add(name);
+		};
+
+		// CV instruments
+		cvInstruments[name] !? { |inst|
+			inst[\hwInputSynth] !? { |s| s.free };
+			inst[\cvSynth] !? { |s| s.free };
+			cvInstruments.removeAt(name);
+			removed.add(name);
+		};
+
+		if(removed.isEmpty) {
+			("No sound called" + name.cs).warn
+		} {
+			("Removed:" + removed.asArray).postln
+		};
 	}
 
 	addFx {|name, func|
