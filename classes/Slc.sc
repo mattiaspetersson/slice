@@ -46,8 +46,9 @@ must be at least the size of the biggest chord. With the default 0 each
 trigger lets one event through.
 
 Events:
-Slc also defines the \bendMidi event type and the parent event for \note
-(see installEvents). They are installed at startup, and can be reinstalled
+Slc also defines the \bendMidi event type and the parent event type \slcNote
+(see installEvents), which Slc patterns have as their \type. Other patterns, and
+the \note type, are left as they are. The events are installed at startup, and can be reinstalled
 while developing with Slc.installEvents. They get everything they need from
 SLiCE.instance when an event is played.
 */
@@ -82,7 +83,7 @@ Slc {
 				SlcCF.resolve(ev);   // values of a Cantus Firmus, read as the event is played
 				SlcMod.resolve(ev)
 			},
-			this.prManual(key, Pbind(\slcKey, key, *args))
+			this.prManual(key, Pbind(\type, \slcNote, \slcKey, key, *args))
 		));
 	}
 
@@ -180,7 +181,7 @@ Slc {
 	// ---------- events ----------
 
 	/*
-	Registers the \bendMidi event type and the parent event for \note.
+	Registers the \bendMidi event type and the parent event type \slcNote.
 	The functions look up SLiCE.instance each time an event is played, so
 	nothing here depends on the instance existing when this runs.
 	SLiCE needs getters for: busyUntil, midiInstruments, synthGroup, masterBus,
@@ -252,7 +253,7 @@ Slc {
 			};
 		});
 
-		Event.addParentType(\note, (
+		Event.addParentType(\slcNote, (
 			finish: {
 				var slc = SLiCE.instance;
 				SlcMod.sync(currentEnvironment);

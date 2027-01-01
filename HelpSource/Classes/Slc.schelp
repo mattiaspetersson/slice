@@ -7,7 +7,7 @@ DESCRIPTION::
 Slc defines event patterns for SLiCE. code::Slc(key, ...)::  takes the arguments of a link::Classes/Pbind:: and returns a link::Classes/Pdef:: stored under code::key::, so it can be played, stopped and replaced like any Pdef. Beyond that it adds:
 
 list::
-## strong::Event definitions.:: The parent event for code::\note:: and the code::\bendMidi:: event type are defined here, together with event subdivision (code::\div::). The parent event sets the instrument to be used for each event through the code::\sound:: key. It automatically detects the instrument type (\sample, \synth, \midi, \cv, or \vsti). It also handles routing within the code::SLiCE:: system and displays all used synth and fx parameters for the running pattern.
+## strong::Event definitions.:: The parent event type code::\slcNote:: (the code::\type:: of every Slc pattern) and the code::\bendMidi:: event type are defined here, together with event subdivision (code::\div::). Patterns that are not made by Slc, and the normal code::\note:: type, are not touched. The parent event sets the instrument to be used for each event through the code::\sound:: key. It automatically detects the instrument type (\sample, \synth, \midi, \cv, or \vsti). It also handles routing within the code::SLiCE:: system and displays all used synth and fx parameters for the running pattern.
 ## strong::Manual triggering.:: Events with code::\manual, true:: wait for a trigger, sent with code::next::, before they are played.
 ## strong::Modulators in any parameter.:: link::Classes/SlcMod:: objects can be used in synth parameters as well as in language-side parameters such as MIDI control change, and code::\dur:: . Slc resolves them as events leave the pattern.
 ::
@@ -26,10 +26,7 @@ subsection::Event definitions
 Slc registers two things for SLiCE patterns when SuperCollider starts, see link::#*installEvents:::
 
 definitionList::
-## parent event for code::\note:: || Run for each event before it is played. It selects the sound from code::\sound:: (a buffer, a SynthDef, a MIDI instrument a CV, or a VST instrument), sets the event type, maps modulators into every synth parameter, applies probability (code::\prob::, default 1), sets the output group, bus and waveshaper buffers, routes the effect sends of the pattern (see below), passes parameters to VST effects (see link::Classes/SlcVSTFx::), and subdivides the event.
-note::
-The parent event assumes the default code::\note:: event type and changes the type according to the code::\sound:: key. Thus, you should never set the code::\type:: in Slc patterns!
-::
+## parent event for code::\slcNote:: || Run for each event before it is played. It selects the sound from code::\sound:: (a buffer, a SynthDef, a MIDI instrument a CV, or a VST instrument), sets the event type, maps modulators into every synth parameter, applies probability (code::\prob::, default 1), sets the output group, bus and waveshaper buffers, routes the effect sends of the pattern (see below), passes parameters to VST effects (see link::Classes/SlcVSTFx::), and subdivides the event.
 ## code::\bendMidi:: || An event type that plays microtonally on MIDI instruments by sending a pitch bend before each note, using one MIDI channel per voice. It reads code::\detunedFreq::, code::\amp::, code::\sustain::, code::\sound:: and the keys code::\numVoices:: (number of channels, default 1), code::\bendRange:: (in semitones, default 1, which must match the receiving synth), code::\tail:: (the release time, in seconds, default 0.5), code::\strum::, code::\lag:: and code::\timingOffset::.
 note::
 This event type is also used for VST instruments. Not all of them handle pitch bend or can receive on separate MIDI channels. Setting code::\bendRange, 0:: disables bend and the per-voice channels, and notes are rounded to the nearest semitone.
@@ -256,12 +253,12 @@ Slc.pending.postln;
 ::
 
 METHOD:: installEvents
-Register the code::\bendMidi:: event type and the parent event for code::\note::. This happens at startup, and can be called again to reinstall them while you are working on them.
+Register the code::\bendMidi:: event type and the parent event for code::\slcNote::. This happens at startup, and can be called again to reinstall them while you are working on them.
 
 The functions look up code::SLiCE.instance:: each time an event is played, so the instance doesn't have to exist when they are installed.
 
 METHOD:: subDivide
-Subdivide an event according to the code::\div:: key as described above. Called from the parent event for code::\note::.
+Subdivide an event according to the code::\div:: key as described above. Called from the parent event for code::\slcNote::.
 
 ARGUMENT:: envir
 The event, which is modified in place.
