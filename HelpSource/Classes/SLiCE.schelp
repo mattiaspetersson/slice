@@ -305,6 +305,26 @@ list::
 ::
 ::
 
+METHOD:: calibrateCtrl
+Measure the range of a code::\cv:: controller and set its mapping so that the range found becomes 0 to 1. Move the source over its whole range while it measures. Replaces the code::func:: of the controller with a linear mapping (or a curve); the other keys are kept.
+
+ARGUMENT:: name
+The name of the controller. It must be a code::\cv:: controller.
+
+ARGUMENT:: dur
+The time in seconds to measure. Default 10.
+
+ARGUMENT:: margin
+A fraction of the measured range that is added at each end. Default 0.02.
+
+ARGUMENT:: curve
+The curve of the mapping, as code::lincurve::. 0 (the default) is linear.
+
+code::
+l.addCtrl(\cvIn, \cv, (input: 58));
+l.calibrateCtrl(\cvIn, 10);    // let the LFO run for ten seconds
+::
+
 METHOD:: removeCtrl
 Stop the controller's input, free its bus and remove it from code::externalControllers::.
 

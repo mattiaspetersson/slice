@@ -505,6 +505,45 @@ and the input channel index the synth is connected to.
 		};
 	}
 
+	calibrateCtrl { |name, dur = 10, margin = 0.02, curve = 0|
+		var c = externalControllers[name];
+
+		if(c.isNil or: { c[\type] != \cv }) {
+			("calibrateCtrl only works for a \\cv controller:" + name.cs).warn;
+		} {
+			fork {
+				var bus = Bus.control(server, 2);
+				var source = c[\source];
+				var synth, vals, lo, hi, span;
+
+				("Calibrating" + name.cs + "- move the source over its whole range for" + dur + "seconds").postln;
+				synth = {
+					var sig = SoundIn.ar(source[\input]);
+					var trig = Impulse.ar(0);    // reset at the start
+					Out.kr(bus, [A2K.kr(RunningMin.ar(sig, trig)), A2K.kr(RunningMax.ar(sig, trig))]);
+				}.play(server);
+				dur.wait;
+				vals = bus.getnSynchronous(2);
+				synth.free;
+				bus.free;
+
+				lo = vals[0];
+				hi = vals[1];
+				if((hi - lo) < 0.001) {
+					"No variation found on the input, the controller was not changed.".warn;
+				} {
+					span = hi - lo;
+					lo = lo - (span * margin);
+					hi = hi + (span * margin);
+					this.addCtrl(name, \cv, source.copy.put(\func, { |sig|
+						if(curve == 0) { sig.linlin(lo, hi, 0, 1) } { sig.lincurve(lo, hi, 0, 1, curve) }
+					}));
+					("Calibrated" + name.cs ++ ": input" + lo.round(0.001) + "to" + hi.round(0.001)).postln;
+				};
+			};
+		};
+	}
+
 	vsti { |name|
 		^midiInstruments[name] !? { |inst| inst[\vstInstrument] }
 	}
