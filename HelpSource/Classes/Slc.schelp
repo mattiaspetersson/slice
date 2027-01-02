@@ -33,6 +33,30 @@ This event type is also used for VST instruments. Not all of them handle pitch b
 ::
 ::
 
+subsection::Level: amp and hwAmp
+
+The key code::\amp:: is the level of the sound, whatever the instrument. What it sets depends on the kind of sound, but a pattern is written in the same way:
+
+table::
+## strong::Sound:: || strong::\amp is:: || strong::Can follow an SlcMod::
+## a sample or synth function || the code::amp:: of the synth || yes, continuously
+## a CV instrument || the level of the signal that comes back from the instrument (code::1.0:: if it is not given) || yes, continuously
+## a MIDI instrument or a VST instrument || the velocity of each note || no, it is sent once per note
+::
+
+For MIDI and VST instruments, code::\amp:: is turned into a velocity when the note starts, so it cannot change during a note. The level of the audio that comes back from the instrument (for a hardware instrument) or that the plugin produces is set with code::\hwAmp::. It is a setting of the running input, so it applies to everything that plays through that instrument, and the last event sets it. Without it, the level is 1.0. It can follow an SlcMod:
+
+code::
+Slc(\a, \sound, \polysix, \degree, Pseq([0, 2, 4], inf), \dur, 0.5,
+    \amp, 0.7, // velocity
+    \hwAmp, SlcMod(\tremolo, { |sig| sig.range(0, 1).cubed }, ctrl: \cvIn)
+).play;
+::
+
+note::
+Loudness is heard on a logarithmic scale, so an amplitude that moves linearly from 1 to 0 is mostly heard as a small change. When you modulate a level with an LFO, curve the function, for example with code::.cubed:: or code::.dbamp:: (see link::Classes/SlcMod::).
+::
+
 subsection::Manual triggering
 
 When an event has code::\manual:: set to true, it is held back until a trigger arrives. Events without it, or with it set to false, are played as usual at their normal time. code::\manual:: can be a pattern, so that only some steps wait:

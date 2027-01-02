@@ -237,7 +237,7 @@ The name of the effect to remove.
 
 
 METHOD:: addCtrl
-Add a controller, whose value can be used in patterns with link::Classes/SlcMod::, or (for code::\cf::) with link::Classes/SlcCF::. Adding a controller under a name that is used replaces it
+Add a controller, whose value can be used in patterns with link::Classes/SlcMod::, or (for code::\cf::) with link::Classes/SlcCF::. Adding a controller under a name that is used replaces it.
 
 When a controller is redefined, its bus is reused, so SlcMods that already read from it stay valid. Only the input handler is replaced.
 
@@ -247,13 +247,29 @@ The name of the controller, a Symbol.
 ARGUMENT:: type
 One of
 list::
-## code::\midi:: A MIDI control change. code::msgArray:: is code::[ccNum, chan]::.
-## code::\osc:: An OSC message. code::msgArray:: is code::[path, inLo, inHi]::.
-## code::\cv:: An input of the sound card. code::msgArray:: is code::[input, inLo, inHi]::.
-## code::\cf:: A cantus firmus: code::msgArray:: is a pattern, which runs on its own and keeps values that other patterns read with link::Classes/SlcCF::. A Ppar of several patterns, for example from link::Classes/SlcMIDIFile::, gives one voice for each pattern. See link::Classes/SlcCFPlayer::.
+## code::\midi:: A MIDI control change. code::source:: is an Event with the keys
+list::
+## code::cc:: The controller number. Required.
+## code::chan:: The MIDI channel. Without it, all channels.
+## code::srcID:: Only this MIDI source.
+## code::func:: A function that gets the value (0 to 127), the controller number, the channel and the source, and returns the value, limited to 0 to 1. Default code::{ |val| val / 127 }::.
+::
+## code::\osc:: An OSC message. code::source:: is an Event with the keys
+list::
+## code::path:: The OSC address. Required.
+## code::func:: Required. A function that gets the whole message (code::msg[0]:: is the path, code::msg[1]:: the first argument) and returns the value, limited to 0 to 1. If it returns nil, the message is ignored, so it can also select which messages are used.
+## code::port:: The port to receive on. It is opened if it is not open. Without it any port matches.
+## code::srcID:: An optional NetAddr. Only messages from it are used.
+::
+## code::\cv:: An input of the sound card. code::source:: is an Event with the keys
+list::
+## code::input:: The input channel, counted from 0. Required.
+## code::func:: A function that gets the signal of the input (a UGen, at control rate) and returns the value, limited to 0 to 1. Default code::{ |sig| sig.linlin(-1, 1, 0, 1) }::.
+::
+## code::\cf:: A cantus firmus: code::source:: is a pattern. See link::Classes/SlcCFPlayer::.
 ::
 
-ARGUMENT:: msgArray
+ARGUMENT:: source
 See type.
 
 ARGUMENT:: quant
@@ -261,11 +277,18 @@ Only for code::\cf::: the quant of the start of the pattern, in beats. Default 4
 
 returns:: The link::Classes/SlcCFPlayer:: for code::\cf::, otherwise nil. A wrong type posts a warning and returns nil.
 
-
+SUBSECTION:: Adding Controllers
 code::
-SLiCE.instance.addCtrl(\knob3, \midi, [21, 0]);
-SLiCE.instance.addCtrl(\fader, \osc, ["/fader1", 0, 127]);
-SLiCE.instance.addCtrl(\cv1, \cv, [0, -1, 1]);
+SLiCE.instance.addCtrl(\knob3, \midi, (cc: 21, chan: 0));
+SLiCE.instance.addCtrl(\mod2, \midi, (cc: 74, func: { |v| v.lincurve(0, 127, 0, 1, 3) }));
+SLiCE.instance.addCtrl(\fader, \osc, (path: '/fader1', 0, 127));
+SLiCE.instance.addCtrl(\fader, \osc, (
+    path: '/fader',
+    port: 31416,
+    func: {|msg| if(msg[1] == 5) { msg[2].lincurve(0, 127, 0, 1, 3) } }
+));
+SLiCE.instance.addCtrl(\cv1, \cv, (input: 0));
+SLiCE.instance.addCtrl(\cv2, \cv, (input: 1, func: { |sig| sig.linlin(0, 1, 0, 1).lag(0.05) }));
 SLiCE.instance.addCtrl(\cf1, \cf, Pbind(\val, Pseq([[0, 3, 5, 7], [-2, 2, 4, 8, 9]], inf), \dur, 8), quant: 4);
 
 Slc(\a,

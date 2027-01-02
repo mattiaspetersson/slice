@@ -413,7 +413,7 @@ and the input channel index the synth is connected to.
 		};
 	}
 
-	addCtrl { |name, type, msgArray, quant = 4|
+	addCtrl { |name, type, source, quant = 4|
 		var old = externalControllers[name];
 		var bus, freeInput;
 
@@ -422,43 +422,68 @@ and the input channel index the synth is connected to.
 			^nil
 		};
 
-		// a cantus firmus: msgArray is the pattern, and has no bus
+		// a cantus firmus: source is the pattern, and has no bus
 		if(type == \cf) {
 			var player;
 			old !? { old[\free].value };    // frees whatever was there, including a bus
-			player = SlcCFPlayer(name, msgArray, quant);
+			player = SlcCFPlayer(name, source, quant);
 			externalControllers[name] = (
 				type: \cf,
 				cf: player,
-				msgArray: msgArray,
+				source: source,
 				freeInput: { player.free },
 				free: { player.free }
 			);
 			^player
 		};
 
+		// the others: source is an Event that describes the input
+		if(source.isKindOf(Event).not) {
+			"The controller needs an Event, for example (cc: 7, chan: 0)".warn;
+			^nil
+		};
+		switch(type,
+			\midi, { [\cc] },
+			\osc,  { [\path, \func] },
+			\cv,   { [\input] }
+		).reject { |k| source[k].notNil }.do { |k|
+			("A" + type + "controller needs the key" + k).warn;
+			^nil
+		};
+
 		bus = old !? { old[\ctrlBus] } ?? { Bus.control(server, 1) };
 		old !? { old[\freeInput].value };
 
 		switch(type,
-			\midi, {  // msgArray: [ccNum, chan]
-				var func = MIDIFunc.cc({ |val|
-					bus.set(val / 127) },
-				msgArray[0], msgArray[1]).permanent_(true);
+			\midi, {  // (cc:, chan:, func:, srcID:)
+				var handler = source[\func] ? { |val| val / 127 };
+				var func = MIDIFunc.cc({ |val, num, chan, src|
+					var v = handler.value(val, num, chan, src);
+					if(v.isNumber) { bus.set(v.clip(0, 1)) };
+				}, source[\cc], source[\chan], source[\srcID]).permanent_(true);
 				freeInput = { func.free };
 			},
-			\osc, {   // msgArray: [path, inLo, inHi]
-				var lo = msgArray[1] ? 0, hi = msgArray[2] ? 1;
-				var func = OSCFunc({ |msg|
-					bus.set(msg[1].linlin(lo, hi, 0, 1)) },
-				msgArray[0]).permanent_(true);
+			\osc, {   // (path:, func:, port:, srcID:)
+				var port = source[\port];
+				var handler = source[\func];
+				var func;
+
+				if(port.notNil and: { thisProcess.openPorts.includes(port).not }) {
+					thisProcess.openUDPPort(port)
+				};
+
+				func = OSCFunc({ |msg|
+					var v = handler.value(msg);
+					if(v.isNumber) { bus.set(v.clip(0, 1)) };
+				}, source[\path], source[\srcID], port).permanent_(true);
 				freeInput = { func.free };
 			},
-			\cv, {    // msgArray: [soundcardInput, inLo, inHi]
-				var lo = msgArray[1] ? -1, hi = msgArray[2] ? 1;
+			\cv, {    // (input:, func:)
+				var handler = source[\func] ? { |sig| sig.linlin(-1, 1, 0, 1) };
+				var input = source[\input];
 				var synth = {
-					var sig = A2K.kr(SoundIn.ar(msgArray[0]));
-					Out.kr(bus, sig.linlin(lo, hi, 0, 1).clip(0, 1));
+					var sig = A2K.kr(SoundIn.ar(input));
+					Out.kr(bus, handler.value(sig).clip(0, 1));
 				}.play(server);
 				freeInput = { synth.free };
 			}
@@ -467,7 +492,7 @@ and the input channel index the synth is connected to.
 		externalControllers[name] = (
 			ctrlBus: bus,
 			type: type,
-			msgArray: msgArray,
+			source: source,
 			freeInput: freeInput,
 			free: { freeInput.value; bus.free }
 		);
@@ -606,7 +631,7 @@ and the input channel index the synth is connected to.
 				var c = externalControllers[name];
 				if(c[\type] == \cv) {
 					c[\freeInput] = {}; // the old synth is already gone
-					this.addCtrl(name, \cv, c[\msgArray]);
+					this.addCtrl(name, \cv, c[\source]);
 				};
 			};
 

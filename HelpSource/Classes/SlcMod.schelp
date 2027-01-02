@@ -20,8 +20,8 @@ subsection::Using an external controller
 Controllers are defined with link::Classes/SLiCE#-addCtrl::, which supports MIDI, OSC and CV inputs, and removed with link::Classes/SLiCE#-removeCtrl::. Whatever the input, the controller's bus holds a value from 0 to 1.
 
 code::
-SLiCE.instance.addCtrl(\knob3, \midi, [21, 0]);
-SLiCE.instance.addCtrl(\knob1, \midi, [22, 0]);
+SLiCE.instance.addCtrl(\knob3, \midi, (cc: 21, chan: 0));
+SLiCE.instance.addCtrl(\knob1, \midi, (cc: 22, chan: 0));
 ::
 
 If the key of an SlcMod (or the code::ctrl:: argument) matches a controller defined with code::SLiCE.instance.addCtrl::, the function receives that controller's value as a bipolar signal in the range -1 to 1, like an LFO. This makes code::range::, code::exprange::, code::unipolar:: and friends work as usual. Without a function, the raw 0 to 1 value is output.
@@ -29,7 +29,7 @@ If the key of an SlcMod (or the code::ctrl:: argument) matches a controller defi
 The controller has to exist before the SlcMod is created.
 
 code::
-SLiCE.instance.addCtrl(\knob3, \midi, [21, 0]); // assumes that SLiCE is running!
+SLiCE.instance.addCtrl(\knob3, \midi, (cc: 21, chan: 0)); // assumes that SLiCE is running!
 
 Slc(\x,
 	\sound, \saw,
@@ -232,8 +232,8 @@ EXAMPLES::
 code::
 (
 // a MIDI knob controlling cutoff and note length
-SLiCE.instance.addCtrl(\knob3, \midi, [21, 0]);
-SLiCE.instance.addCtrl(\knob1, \midi, [22, 0]);
+SLiCE.instance.addCtrl(\knob3, \midi, (cc: 21, chan: 0));
+SLiCE.instance.addCtrl(\knob1, \midi, (cc: 22, chan: 0));
 
 Slc(\lead,
 	\sound, \saw,
