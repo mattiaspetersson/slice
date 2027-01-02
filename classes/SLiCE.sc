@@ -3,7 +3,7 @@ SLiCE {
 	var <server, serverOptions, <tempoClock;
 	var <synthGroup, <fxGroup, <masterBus, <reverbBus, masterSynth, <buffers, masterParams;
 	var <waveshaperBuffers, <fx, <fxBus;
-	var currentlyLoadedSynthDefs, <midiInstruments, <cvInstruments, usedNames, <reservedSynthControls;
+	var currentlyLoadedSynthDefs, <midiInstruments, <cvInstruments, <reservedSynthControls;
 	var <externalControllers;
 	var <busyUntil;
 	classvar <instance;
@@ -30,7 +30,6 @@ SLiCE {
 		pathToSounds = pathToSounds;
 		busyUntil = Array.fill(16, 0);  // keeps track of free midi voices
 		currentlyLoadedSynthDefs = List[];
-		usedNames = List[];
 		reservedSynthControls = [ // \freq is reserved because it doesn't work with midi synths. Use \note or \degree instead!
 			\in, \hwInBus, \out, \fxOut, \reverbOut, \buf, \freq, \pitch, \reply, \minAmp, \gate, \loop, \filter, \beatDur, \eventDur, \done;
 		];
@@ -213,7 +212,19 @@ SLiCE {
 
 	addSound {|name, sound, format = \mono, hwInput, controllers|
 		var n, c;
-		//var sf = SoundFile.new, sfTypes = ["wav", "aif", "aiff"];
+		// check for duplicate names
+		var kind = this.soundKinds[name];
+		var newKind = sound.class.switch(
+			String, { \sample },
+			Function, { \synth },
+			MIDIEndPoint, { \midi },
+			CVSynth, { \cv },
+			SlcVSTi, { \vsti }
+		);
+		if(kind.notNil and: { newKind.notNil and: { kind != newKind } }) {
+			("A" + kind + "called" + name.cs + "already exists. Use removeSound first.").warn;
+			^this
+		};
 
 		sound.class.switch(
 			String, {
@@ -560,50 +571,156 @@ and the input channel index the synth is connected to.
 		^SlcCFPlayer.at(name)
 	}
 
-	listSounds {
-		buffers.keysDo{|name|
-			usedNames.add(name);
-			("\% (sample)").format(name).postln;
-		};
+	// ---- the names as data (for scripts and later for completion) ----
 
-		currentlyLoadedSynthDefs.do{|name|
-			usedNames.add(name);
-			if(name != \samplePlayerMono
-				and: {name != \samplePlayerStereo}
-				and: {name != \hwInputMono}
-				and: {name != \hwInputStereo}) {
-				("\% (synth)").format(name).postln;
+	// name -> kind: \sample, \synth, \vsti, \midi or \cv
+	soundKinds {
+		var kinds = IdentityDictionary.new;
+
+		buffers.keysDo { |name| kinds[name] = \sample };
+		currentlyLoadedSynthDefs.do { |name|
+			if([\samplePlayerMono, \samplePlayerStereo, \hwInputMono, \hwInputStereo].includes(name).not) {
+				kinds[name] = \synth;
 			};
 		};
+		midiInstruments.keysValuesDo { |name, inst|
+			kinds[name] = if(inst[\vstInstrument].notNil) { \vsti } { \midi };
+		};
+		cvInstruments.keysDo { |name| kinds[name] = \cv };
 
-		midiInstruments.keysValuesDo{|name, inst|
-			usedNames.add(name);
+		^kinds
+	}
+
+	soundNames {
+		^this.soundKinds.keys.asArray.sort { |a, b| a.asString <= b.asString }
+	}
+
+	// name -> \synth, \vst or \external
+	fxKinds {
+		var kinds = IdentityDictionary.new;
+
+		fx.keysDo { |name|
+			var obj = SlcFx.at(name);
+			kinds[name] = case
+			{ obj.isKindOf(SlcVSTFx) } { \vst }
+			{ obj.isKindOf(SlcExternalFx) } { \external }
+			{ \synth };
+		};
+
+		^kinds
+	}
+
+	// the names are also the event keys that set the send level
+	fxNames {
+		^fx.keys.asArray.sort { |a, b| a.asString <= b.asString }
+	}
+
+	// name -> (type: \midi, \osc, \cv or \cf, info: a short text)
+	ctrlInfo {
+		var infos = IdentityDictionary.new;
+
+		externalControllers.keysValuesDo { |name, c|
+			var src = c[\source];
+			var info = switch(c[\type],
+				\midi, { "cc" + src[\cc] + "chan" + (src[\chan] ? "any") },
+				\osc,  { src[\path].asString ++ if(src[\port].notNil) { " port" + src[\port] } { "" } },
+				\cv,   { "input" + src[\input] },
+				\cf,   { if(c[\cf].isPlaying) { "playing" } { "stopped" } },
+				{ "" }
+			);
+			infos[name] = (type: c[\type], info: info);
+		};
+
+		^infos
+	}
+
+	ctrlNames {
+		^externalControllers.keys.asArray.sort { |a, b| a.asString <= b.asString }
+	}
+
+	// The keys of a sound, sorted, or nil if there is no sound with the name.
+	// match: only keys that contain this text (ignoring upper and lower case)
+	paramNames { |name, match|
+		var desc, inst, keys;
+
+		desc = SynthDescLib.global[name];
+		if(desc.isNil and: { buffers[name].notNil }) {
+			desc = SynthDescLib.global[
+				if(buffers[name].numChannels == 1) { \samplePlayerMono } { \samplePlayerStereo }
+			];
+		};
+
+		inst = midiInstruments[name] ?? { cvInstruments[name] };
+		if(desc.isNil and: { inst.notNil }) {
 			if(inst[\vstInstrument].notNil) {
-				("\% (vsti: %)").format(name, inst[\vstInstrument].plugin).postln;
+				// the parameters of the plugin, and the keys for programs and presets
+				keys = inst[\vstInstrument].params.keys.asArray ++ [\vstProgram, \vstPreset];
 			} {
-				("\% (midi)").format(name).postln;
+				desc = SynthDescLib.global[if(inst[\format] == \mono) { \hwInputMono } { \hwInputStereo }];
 			};
 		};
 
-		cvInstruments.keysDo{|name|
-			usedNames.add(name);
-			("\% (cv)").format(name).postln;
+		if(keys.isNil) {
+			if(desc.isNil) { ^nil };
+			keys = desc.controlDict.keys.asArray.reject { |k| reservedSynthControls.includes(k) };
+		};
+
+		if(match.notNil) {
+			keys = keys.select { |k| k.asString.toLower.find(match.asString.toLower).notNil };
+		};
+
+		^keys.sort { |a, b| a.asString <= b.asString }
+	}
+
+	// all the names at once, for one call from an editor
+	completionData {
+		^(
+			sounds: this.soundNames,
+			fx: this.fxNames,
+			ctrls: this.ctrlNames
+		)
+	}
+
+	// ---- printing ----
+
+	listSounds {
+		var kinds = this.soundKinds;
+
+		this.soundNames.do { |name|
+			if(kinds[name] == \vsti) {
+				("\% (vsti: %)").format(name, midiInstruments[name][\vstInstrument].plugin).postln;
+			} {
+				("\% (%)").format(name, kinds[name]).postln;
+			};
 		};
 	}
 
-	checkNames {
-		buffers.keysDo{|name|
-			usedNames.add(name);
-		};
+	listFx {
+		var kinds = this.fxKinds;
 
-		currentlyLoadedSynthDefs.do{|name|
-			usedNames.add(name);
-		};
+		this.fxNames.do { |name| ("\% (%)").format(name, kinds[name]).postln };
+		"An effect is used with an event key of the same name: the send level.".postln;
+	}
 
-		midiInstruments.keysDo{|name|
-			usedNames.add(name);
+	listCtrls {
+		var infos = this.ctrlInfo;
+
+		this.ctrlNames.do { |name|
+			("\% (%) %").format(name, infos[name][\type], infos[name][\info]).postln;
 		};
-		^usedNames;
+	}
+
+	listParams { |name, match|
+		var keys = this.paramNames(name, match);
+
+		if(keys.isNil) {
+			("No sound called" + name.cs).warn;
+		} {
+			keys.clump(5).do { |row| row.collect(_.asString).join("   ").postln };
+			if(match.isNil and: { fx.notEmpty }) {
+				("effect sends:" + this.fxNames).postln;
+			};
+		};
 	}
 
 	master {|par, val|

@@ -335,6 +335,74 @@ NOTE::
 The bus is freed, so an SlcMod that still reads from this controller will read a dead bus. Remove or replace such mods first.
 ::
 
+METHOD:: listSounds
+Post the names of all sounds that have been added, in alphabetical order, with their kind in parentheses: code::sample::, code::synth::, code::midi::, code::cv:: or code::vsti:: (with the name of the plugin).
+
+METHOD:: listFx
+Post the names of all effects, with their kind: code::synth::, code::vst:: or code::external::. The name of an effect is also the event key that sets its send level.
+
+METHOD:: listCtrls
+Post the names of all controllers (see link::#-addCtrl::), with their type and a short description: the controller number and channel of a MIDI controller, the path of an OSC controller, the input of a CV controller, or whether a cantus firmus is playing.
+
+METHOD:: listParams
+Post the keys that a sound understands, sorted and in columns. Use code::match:: to narrow down a long list.
+
+ARGUMENT:: name
+The name of a sound.
+
+ARGUMENT:: match
+Only the keys that contain this text are shown, whatever the case. nil (the default) shows all of them, and then also the names of the effects, which are keys for the send levels.
+
+For a sample, a synth function, a MIDI instrument or a CV instrument these are the controls of the synth that plays the sound, without those that the event sets itself (such as code::freq:: and code::gate::). For a VST instrument they are the parameters of the plugin, with code::\vstProgram:: and code::\vstPreset::. Standard event keys such as code::\dur:: and code::\degree:: do not depend on the sound and are not listed.
+
+code::
+l.listParams(\polysix, "cut");    // only the keys with cut in them
+::
+
+METHOD:: soundKinds
+The sounds as data.
+
+returns:: An IdentityDictionary from the name of each sound to its kind: code::\sample::, code::\synth::, code::\midi::, code::\cv:: or code::\vsti::. If a name is used for more than one kind, only one of them is in the result.
+
+METHOD:: soundNames
+returns:: The names of all sounds, as an array of Symbols in alphabetical order.
+
+METHOD:: fxKinds
+returns:: An IdentityDictionary from the name of each effect to its kind: code::\synth::, code::\vst:: or code::\external::.
+
+METHOD:: fxNames
+returns:: The names of all effects, as an array of Symbols in alphabetical order. These are also the event keys that set the send levels.
+
+METHOD:: ctrlInfo
+returns:: An IdentityDictionary from the name of each controller to an Event with code::type:: (code::\midi::, code::\osc::, code::\cv:: or code::\cf::) and code::info::, the short text that code::listCtrls:: posts.
+
+METHOD:: ctrlNames
+returns:: The names of all controllers, as an array of Symbols in alphabetical order.
+
+METHOD:: paramNames
+The keys that a sound understands, as data. See code::listParams:: for what is included.
+
+ARGUMENT:: name
+The name of a sound.
+
+ARGUMENT:: match
+Only the keys that contain this text, whatever the case. nil for all.
+
+returns:: An array of Symbols in alphabetical order, or nil if there is no sound with the name.
+
+METHOD:: completionData
+All the names in one call, for a program such as an editor that suggests what to write.
+
+returns:: An Event with code::sounds::, code::fx:: and code::ctrls:: (arrays of names, as returned by code::soundNames::, code::fxNames:: and code::ctrlNames::). The keys of a sound are got with code::paramNames::.
+
+code::
+l.listSounds;
+l.soundNames;                  // [ bass, kick, polysix ]
+l.soundKinds[\polysix];        // vsti
+l.paramNames(\sine, "lpf");    // [ lpf, lpr ]
+l.completionData;
+::
+
 METHOD:: loadSetup
 Loads a setup of sounds, effects, and controllers.
 

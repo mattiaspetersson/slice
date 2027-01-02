@@ -17,7 +17,7 @@ Slc(\a, \degree, Pseq((0..7), inf), \dur, 0.25,
 ).play(quant: 4);
 ::
 
-Times are in beats (quarter notes), as they are written in the file. Tempo changes in the file are not followed. The tempo is up to the clock. code::tempo:: is the first tempo of the file in bpm, so code::TempoClock.default.tempo = m.tempo / 60:: gives the speed of the file.
+Times are in beats (quarter notes), as they are written in the file. The tempo of the file is ignored by default: the tempo is up to the clock. code::tempo:: is the first tempo of the file in bpm, so code::TempoClock.default.tempo = m.tempo / 60:: gives the speed of the file. With code::tempo: true:: in code::pattern:: the tempo changes of the file are followed, see below.
 
 Notes that start within code::tolerance:: of each other are one chord. Gaps are rests.
 
@@ -34,6 +34,18 @@ list::
 ::
 
 Rests have code::\rest:: as the notes, and are ignored by the cantus firmus. All the voices have the same length, rounded up to whole bars, so they stay aligned in a loop.
+
+subsection::Following the tempo of the file
+
+code::
+l.addCtrl(\cf1, \cf, m.pattern(repeats: inf, tempo: true));
+::
+
+With code::tempo: true::, code::pattern:: adds one more voice (the last one) with the tempo changes of the file, as events with the key code::\setTempo:: (in bpm). When the cantus firmus reaches such an event, it sets the tempo of SLiCE's clock (see link::Classes/SlcCFPlayer::), so all running patterns change speed. The tempo at the start of the file is set when the cantus firmus starts, and again at each loop. Without the option the tempo is never touched. Only a cantus firmus reacts to code::\setTempo::, so the same pattern can be played as it is.
+
+note::
+The tempo is read from the tempo map of the file (code::tempoMap::). If the tempo of the file is not what you expect, check code::m.tempoMap:: (an array of code::[beat, bpm]::).
+::
 
 note::
 Many files have tracks that are not wanted, such as drums or a tempo track. code::info:: shows which are there, and code::tracks:: and code::channels:: of code::pattern:: select the ones to use.
@@ -70,6 +82,9 @@ Only these channels. nil for all.
 ARGUMENT:: repeats
 The number of times the whole is played, code::inf:: for a loop. Default 1.
 
+ARGUMENT:: tempo
+If true, a last voice with the tempo changes of the file is added (see above). Default false.
+
 returns:: A Ppar, with a voice for each group of notes.
 
 METHOD:: tolerance
@@ -83,6 +98,9 @@ The length in beats, rounded up to a whole number of bars.
 
 METHOD:: tempo
 The first tempo in the file, in bpm.
+
+METHOD:: tempoMap
+The tempo changes of the file: an array of code::[beat, bpm]::, always with an entry at beat 0.
 
 METHOD:: division
 The number of ticks per quarter note of the file.

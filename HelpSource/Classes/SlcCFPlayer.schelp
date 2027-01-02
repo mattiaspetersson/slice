@@ -43,6 +43,14 @@ The events can also name their voice with the key code::\cfVoice::, which is use
 
 A nested Ppar is one voice, and the repeats of a Ppar are followed.
 
+subsection::Tempo
+
+An event with the key code::\setTempo:: (in bpm) sets the tempo of SLiCE's clock when it is reached, or, if there is no SLiCE clock, the clock of the cantus firmus. The tempo is never touched by events without the key. link::Classes/SlcMIDIFile:: makes such events with code::pattern(tempo: true)::.
+
+code::
+l.addCtrl(\cf1, \cf, Pbind(\setTempo, Pseq([90, 120], inf), \dur, 8));
+::
+
 subsection::Timing
 
 code::quant:: synchronises the start to the clock, like the quant of any pattern. A synchronised cantus firmus runs a little before the beat (code::lead::, 1/128 beat) that its event belongs to, so that events of other patterns that start on the same beat see the new values and not the old ones. With code::quant: nil:: it starts at once.

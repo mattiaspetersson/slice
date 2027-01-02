@@ -31,6 +31,10 @@ SLiCE.addCtrl(name, \cf, pattern) makes one of these (see SLiCE). Cmd-. stops it
 like any pattern; its values stay, and it starts again from the beginning (unless
 SlcCFPlayer.autoRestart is false, then play starts it again). Slc.stop leaves it running.
 
+Tempo: an event with the key \setTempo (in bpm) sets the tempo of SLiCE's clock (or, if
+there is none, of the clock of the cantus firmus) when it is reached. Without that key,
+the tempo is never touched. SlcMIDIFile makes such events with pattern(tempo: true).
+
 Timing:
 quant synchronises the start to the clock, like the quant of any pattern. A
 CF event is processed a little before the beat (lead) that it belongs to, so
@@ -144,12 +148,12 @@ SlcCFPlayer {
 	get { |key = \val, which = \current, default, voice|
 		var v = case
 		{ which == \next } {
-			(if(voice.isNil) { upcoming } { upcomingVoices[voice] }) !? { |ev| ev[key] }
+			(if(voice.isNil) { upcoming } { upcomingVoices[voice] }) !? { |ev| this.prOwn(ev, key) }
 		}
 		{ which == \all } { this.prCollect(key, false) }
 		{ which == \held } { this.prCollect(key, true) }
-		{ voice.notNil } { voices[voice] !? { |entry| entry[0][key] } }
-		{ current !? { current[key] } };
+		{ voice.notNil } { voices[voice] !? { |entry| this.prOwn(entry[0], key) } }
+		{ this.prLatest(key) };
 
 		^v ? default
 	}
@@ -211,6 +215,7 @@ SlcCFPlayer {
 
 					current = ev;
 					voices[id] = [ev, thisThread.beats];
+					ev[\setTempo] !? { |bpm| this.prSetTempo(bpm) };
 					upcomingVoices[id] = st[\nxt];
 					upcoming = this.prPick(states) !? { |s| s[\nxt] };
 					this.changed(\cf, ev);
@@ -226,6 +231,29 @@ SlcCFPlayer {
 			upcoming = nil;
 			upcomingVoices.clear;
 		}
+	}
+
+	// a CF event with \setTempo (bpm) sets the tempo of SLiCE's clock, or else that of this CF
+	prSetTempo { |bpm|
+		var clk = SLiCE.instance !? { |s| s.tempoClock } ? clock;
+		if(bpm.isNumber and: { bpm > 0 } and: { clk.notNil }) { clk.tempo = bpm / 60 };
+	}
+
+	// the value of a key in the event itself. The parent event is not looked at:
+	// it has a default (mostly a function) for keys such as \midinote and \amp, which an
+	// event of another voice, such as the tempo changes of a MIDI file, does not have
+	prOwn { |ev, key|
+		^ev.copy.parent_(nil)[key]
+	}
+
+	// the value of the voice whose latest event has the key, and started last
+	prLatest { |key|
+		var best, bestTime = -inf;
+		voices.do { |entry|
+			var v = this.prOwn(entry[0], key);
+			if(v.notNil and: { entry[1] >= bestTime }) { best = v; bestTime = entry[1] };
+		};
+		^best
 	}
 
 	// the voice that has the next event (the first one if they are at the same time)
@@ -246,7 +274,7 @@ SlcCFPlayer {
 		voices.keys.asArray.sort.do { |id|
 			var entry = voices[id];
 			var ev = entry[0];
-			var v = ev[key];
+			var v = this.prOwn(ev, key);
 			var sus, ok = true;
 
 			if(v.notNil) {
